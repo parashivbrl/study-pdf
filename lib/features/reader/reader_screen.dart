@@ -631,25 +631,21 @@ class _ReaderChrome extends StatelessWidget {
                             tooltip: 'View options',
                             onPressed: onViewOptions,
                           ),
-                          Tooltip(
-                            message: selectionEnabled
+                          IconButton(
+                            tooltip: selectionEnabled
                                 ? 'Turn text selection off'
                                 : 'Turn text selection on',
-                            child: TextButton.icon(
-                              onPressed: onToggleSelection,
-                              style: TextButton.styleFrom(
-                                backgroundColor: selectionEnabled
-                                    ? theme.colorScheme.primaryContainer
-                                    : null,
-                                foregroundColor: selectionEnabled
-                                    ? theme.colorScheme.onPrimaryContainer
-                                    : theme.colorScheme.onSurface,
-                              ),
-                              icon: const Icon(Icons.text_fields_rounded),
-                              label: Text(
-                                selectionEnabled ? 'Text on' : 'Text off',
-                              ),
+                            onPressed: onToggleSelection,
+                            isSelected: selectionEnabled,
+                            style: IconButton.styleFrom(
+                              backgroundColor: selectionEnabled
+                                  ? theme.colorScheme.primaryContainer
+                                  : null,
+                              foregroundColor: selectionEnabled
+                                  ? theme.colorScheme.onPrimaryContainer
+                                  : theme.colorScheme.onSurface,
                             ),
+                            icon: const Icon(Icons.text_fields_rounded),
                           ),
                         ],
                       ),

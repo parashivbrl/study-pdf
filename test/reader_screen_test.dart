@@ -123,10 +123,32 @@ void main() {
     var controller = await waitForViewer();
     await tester.tapAt(const Offset(195, 400));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Text off'), findsOneWidget);
-    await tester.tap(find.text('Text off'));
+    final selectionOff = find.byTooltip('Turn text selection on');
+    expect(
+      tester
+          .widget<IconButton>(
+            find
+                .ancestor(of: selectionOff, matching: find.byType(IconButton))
+                .first,
+          )
+          .isSelected,
+      isFalse,
+    );
+    await tester.tap(selectionOff);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Text on'), findsOneWidget);
+    final selectionOn = find.byTooltip('Turn text selection off');
+    expect(
+      tester
+          .widget<IconButton>(
+            find
+                .ancestor(of: selectionOn, matching: find.byType(IconButton))
+                .first,
+          )
+          .isSelected,
+      isTrue,
+    );
+    expect(find.text('Text on'), findsNothing);
+    expect(find.text('Text off'), findsNothing);
 
     await tester.tap(find.byTooltip('Lock controls'));
     await tester.pump(const Duration(milliseconds: 200));
@@ -183,9 +205,9 @@ void main() {
     expect(restoredY, closeTo(relativeY, 0.02));
     await tester.tapAt(const Offset(195, 400));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Text on'), findsOneWidget);
+    expect(find.byTooltip('Turn text selection off'), findsOneWidget);
 
-    await tester.tap(find.text('Text on'));
+    await tester.tap(find.byTooltip('Turn text selection off'));
     await tester.pump(const Duration(milliseconds: 200));
     final container = ProviderScope.containerOf(
       tester.element(find.byType(ReaderScreen)),
