@@ -19,3 +19,4 @@ build/
 Thumbs.db
 .preview-*.png
 *.pdf
+!test/fixtures/reader_fixture.pdf

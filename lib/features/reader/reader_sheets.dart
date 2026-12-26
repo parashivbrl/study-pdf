@@ -24,63 +24,89 @@ class _ReaderViewOptionsSheet extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppMetrics.pageInset,
-          AppMetrics.pageTop,
-          AppMetrics.pageInset,
-          AppMetrics.tightGap,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppMetrics.groupGap),
-              child: Text(
-                'View options',
-                style: Theme.of(context).textTheme.titleMedium,
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppMetrics.pageInset,
+            AppMetrics.pageTop,
+            AppMetrics.pageInset,
+            AppMetrics.tightGap,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppMetrics.groupGap),
+                child: Text(
+                  'View options',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
-            ),
-            SettingsGroup(
-              title: 'Page layout',
-              children: [
-                SettingsRow(
-                  label: 'Pages',
-                  child: SegmentedControl<PageLayoutMode>(
-                    value: settings.pageLayoutMode,
-                    values: PageLayoutMode.values,
-                    labelOf: (value) => switch (value) {
-                      PageLayoutMode.single => 'Single page',
-                      PageLayoutMode.twoPage => 'Two pages',
-                    },
-                    onChanged: (value) => notifier.patch(
-                      (current) => current.copyWith(pageLayoutMode: value),
+              SettingsGroup(
+                title: 'Page layout',
+                children: [
+                  SettingsRow(
+                    label: 'Pages',
+                    child: SegmentedControl<PageLayoutMode>(
+                      value: settings.pageLayoutMode,
+                      values: PageLayoutMode.values,
+                      labelOf: (value) => switch (value) {
+                        PageLayoutMode.single => 'Single page',
+                        PageLayoutMode.twoPage => 'Two pages',
+                      },
+                      onChanged: (value) => notifier.patch(
+                        (current) => current.copyWith(pageLayoutMode: value),
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            SettingsGroup(
-              title: 'Page fit',
-              children: [
-                SettingsRow(
-                  label: 'Zoom',
-                  child: SegmentedControl<PageFitMode>(
-                    value: settings.pageFitMode,
-                    values: PageFitMode.values,
-                    labelOf: (value) => switch (value) {
-                      PageFitMode.width => 'Fit width',
-                      PageFitMode.page => 'Fit page',
-                    },
-                    onChanged: (value) => notifier.patch(
-                      (current) => current.copyWith(pageFitMode: value),
+                ],
+              ),
+              SettingsGroup(
+                title: 'Page fit',
+                children: [
+                  SettingsRow(
+                    label: 'Zoom',
+                    child: SegmentedControl<PageFitMode>(
+                      value: settings.pageFitMode,
+                      values: PageFitMode.values,
+                      labelOf: (value) => switch (value) {
+                        PageFitMode.width => 'Fit width',
+                        PageFitMode.page => 'Fit page',
+                      },
+                      onChanged: (value) => notifier.patch(
+                        (current) => current.copyWith(pageFitMode: value),
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+              SettingsGroup(
+                title: 'Pan direction',
+                children: [
+                  SettingsRow(
+                    label: 'Drag direction',
+                    subtitle:
+                        'Auto locks each drag to its strongest direction. '
+                        'Horizontal lock prevents vertical page scrolling.',
+                    child: SegmentedControl<ReaderPanMode>(
+                      value: settings.readerPanMode,
+                      values: ReaderPanMode.values,
+                      labelOf: (value) => switch (value) {
+                        ReaderPanMode.free => 'Free',
+                        ReaderPanMode.aligned => 'Auto',
+                        ReaderPanMode.vertical => 'Vertical',
+                        ReaderPanMode.horizontal => 'Horizontal',
+                      },
+                      onChanged: (value) => notifier.patch(
+                        (current) => current.copyWith(readerPanMode: value),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -232,35 +258,88 @@ Future<int?> showJumpToPageDialog({
   required int pageCount,
   required int currentPage,
 }) {
-  final controller = TextEditingController(text: '$currentPage');
   return showDialog<int>(
     context: context,
-    builder: (context) {
-      return AlertDialog(
-        title: const Text('Go to page'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(hintText: '1 – $pageCount'),
-          onSubmitted: (value) {
-            Navigator.pop(context, int.tryParse(value));
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(context, int.tryParse(controller.text)),
-            child: const Text('Go'),
-          ),
-        ],
-      );
-    },
+    builder: (context) =>
+        _JumpToPageDialog(pageCount: pageCount, currentPage: currentPage),
   );
+}
+
+class _JumpToPageDialog extends StatefulWidget {
+  const _JumpToPageDialog({required this.pageCount, required this.currentPage});
+
+  final int pageCount;
+  final int currentPage;
+
+  @override
+  State<_JumpToPageDialog> createState() => _JumpToPageDialogState();
+}
+
+class _JumpToPageDialogState extends State<_JumpToPageDialog> {
+  final _controller = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_formKey.currentState!.validate()) {
+      Navigator.pop(context, int.parse(_controller.text.trim()));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Go to page'),
+      content: SizedBox(
+        width: 320,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Form(
+              key: _formKey,
+              child: TextFormField(
+                controller: _controller,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.go,
+                decoration: InputDecoration(
+                  labelText: 'Page number',
+                  hintText: '1 - ${widget.pageCount}',
+                  helperText: 'Current page: ${widget.currentPage}',
+                ),
+                validator: (value) {
+                  final page = int.tryParse(value?.trim() ?? '');
+                  if (page == null || page < 1 || page > widget.pageCount) {
+                    return 'Enter a page from 1 to ${widget.pageCount}';
+                  }
+                  return null;
+                },
+                onFieldSubmitted: (_) => _submit(),
+              ),
+            ),
+            const SizedBox(height: AppMetrics.tightGap),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(onPressed: _submit, child: const Text('Go')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 Future<String?> showPdfPasswordDialog(BuildContext context) {

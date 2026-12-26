@@ -6,6 +6,8 @@ enum PageLayoutMode { single, twoPage }
 
 enum PageFitMode { width, page }
 
+enum ReaderPanMode { free, aligned, vertical, horizontal }
+
 enum HomeLayout { list, grid }
 
 class AppSettings {
@@ -14,6 +16,7 @@ class AppSettings {
     this.themePreset = ThemePreset.paper,
     this.pageLayoutMode = PageLayoutMode.single,
     this.pageFitMode = PageFitMode.width,
+    this.readerPanMode = ReaderPanMode.free,
     this.homeLayout = HomeLayout.list,
     this.keepScreenOn = true,
     this.textSelectionEnabled = false,
@@ -26,6 +29,7 @@ class AppSettings {
   final ThemePreset themePreset;
   final PageLayoutMode pageLayoutMode;
   final PageFitMode pageFitMode;
+  final ReaderPanMode readerPanMode;
   final HomeLayout homeLayout;
   final bool keepScreenOn;
   final bool textSelectionEnabled;
@@ -38,6 +42,7 @@ class AppSettings {
     ThemePreset? themePreset,
     PageLayoutMode? pageLayoutMode,
     PageFitMode? pageFitMode,
+    ReaderPanMode? readerPanMode,
     HomeLayout? homeLayout,
     bool? keepScreenOn,
     bool? textSelectionEnabled,
@@ -50,6 +55,7 @@ class AppSettings {
       themePreset: themePreset ?? this.themePreset,
       pageLayoutMode: pageLayoutMode ?? this.pageLayoutMode,
       pageFitMode: pageFitMode ?? this.pageFitMode,
+      readerPanMode: readerPanMode ?? this.readerPanMode,
       homeLayout: homeLayout ?? this.homeLayout,
       keepScreenOn: keepScreenOn ?? this.keepScreenOn,
       textSelectionEnabled: textSelectionEnabled ?? this.textSelectionEnabled,
@@ -65,6 +71,7 @@ class AppSettings {
     'themePreset': themePreset.name,
     'pageLayoutMode': pageLayoutMode.name,
     'pageFitMode': pageFitMode.name,
+    'readerPanMode': readerPanMode.name,
     'homeLayout': homeLayout.name,
     'keepScreenOn': keepScreenOn,
     'textSelectionEnabled': textSelectionEnabled,
@@ -94,6 +101,11 @@ class AppSettings {
         PageFitMode.values,
         json['pageFitMode'] as String?,
         PageFitMode.width,
+      ),
+      readerPanMode: _enumByName(
+        ReaderPanMode.values,
+        json['readerPanMode'] as String?,
+        ReaderPanMode.free,
       ),
       homeLayout: _enumByName(
         HomeLayout.values,

@@ -9,6 +9,7 @@ void main() {
       themePreset: ThemePreset.sepia,
       pageLayoutMode: PageLayoutMode.twoPage,
       pageFitMode: PageFitMode.page,
+      readerPanMode: ReaderPanMode.vertical,
       homeLayout: HomeLayout.grid,
       keepScreenOn: false,
       textSelectionEnabled: true,
@@ -19,6 +20,7 @@ void main() {
     expect(restored.themePreset, ThemePreset.sepia);
     expect(restored.pageLayoutMode, PageLayoutMode.twoPage);
     expect(restored.pageFitMode, PageFitMode.page);
+    expect(restored.readerPanMode, ReaderPanMode.vertical);
     expect(restored.homeLayout, HomeLayout.grid);
     expect(restored.keepScreenOn, isFalse);
     expect(restored.textSelectionEnabled, isTrue);
@@ -29,6 +31,7 @@ void main() {
 
     expect(restored.pageLayoutMode, PageLayoutMode.single);
     expect(restored.pageFitMode, PageFitMode.width);
+    expect(restored.readerPanMode, ReaderPanMode.free);
   });
 
   test('reading progress round-trip through json', () {
@@ -38,12 +41,16 @@ void main() {
       zoomRatio: 1.8,
       offsetX: 20,
       offsetY: 480,
+      pageOffsetX: -0.02,
+      pageOffsetY: 0.45,
     );
     final restored = ReadingProgress.fromJson(progress.toJson());
     expect(restored.page, 12);
     expect(restored.zoom, 1.4);
     expect(restored.zoomRatio, 1.8);
     expect(restored.offsetY, 480);
+    expect(restored.pageOffsetX, -0.02);
+    expect(restored.pageOffsetY, 0.45);
   });
 
   test('legacy reading progress without zoomRatio still loads', () {
@@ -55,5 +62,7 @@ void main() {
     });
     expect(restored.page, 16);
     expect(restored.zoomRatio, 0);
+    expect(restored.pageOffsetX, isNull);
+    expect(restored.pageOffsetY, isNull);
   });
 }

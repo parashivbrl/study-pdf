@@ -4,6 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:study_pdf/app/app.dart';
 import 'package:study_pdf/app/providers.dart';
+import 'package:study_pdf/app/theme/app_theme.dart';
+import 'package:study_pdf/app/theme/theme_tokens.dart';
+import 'package:study_pdf/core/models/app_settings.dart';
 import 'package:study_pdf/features/reader/reader_sheets.dart';
 
 void main() {
@@ -58,6 +61,8 @@ void main() {
   testWidgets('reader view options persist the chosen defaults', (
     tester,
   ) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
 
@@ -83,11 +88,136 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Fit page'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Vertical'),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(SingleChildScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(find.text('Vertical'));
+    await tester.pumpAndSettle();
 
     expect(
       prefs.getString('app.settings'),
       contains('"pageLayoutMode":"twoPage"'),
     );
     expect(prefs.getString('app.settings'), contains('"pageFitMode":"page"'));
+    expect(
+      prefs.getString('app.settings'),
+      contains('"readerPanMode":"vertical"'),
+    );
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Auto'));
+    await tester.tap(find.text('Auto'));
+    await tester.pumpAndSettle();
+    expect(
+      prefs.getString('app.settings'),
+      contains('"readerPanMode":"aligned"'),
+    );
+  });
+
+  testWidgets('page jump accepts a number and rejects invalid entries', (
+    tester,
+  ) async {
+    int? selectedPage;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                selectedPage = await showJumpToPageDialog(
+                  context: context,
+                  pageCount: 100,
+                  currentPage: 3,
+                );
+              },
+              child: const Text('Open jump'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open jump'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '101');
+    await tester.tap(find.text('Go'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a page from 1 to 100'), findsOneWidget);
+    expect(selectedPage, isNull);
+
+    await tester.enterText(find.byType(TextFormField), '40');
+    await tester.tap(find.text('Go'));
+    await tester.pumpAndSettle();
+    expect(selectedPage, 40);
+  });
+
+  testWidgets('page input remains full height when the keyboard appears', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    final theme = AppTheme.fromTokens(
+      ThemeTokens.resolve(
+        settings: const AppSettings(),
+        platformBrightness: Brightness.light,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showJumpToPageDialog(
+                context: context,
+                pageCount: 100,
+                currentPage: 3,
+              ),
+              child: const Text('Open jump'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open jump'));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextFormField);
+    final originalHeight = tester.getSize(field).height;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '40');
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(field).height, closeTo(originalHeight, 0.1));
+    final fieldRect = tester.getRect(field);
+    final textRect = tester.getRect(find.byType(EditableText));
+    expect(fieldRect.contains(textRect.topLeft), isTrue);
+    expect(fieldRect.contains(textRect.bottomRight), isTrue);
+    expect(find.text('Go'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(field).height, closeTo(originalHeight, 0.1));
+    await tester.ensureVisible(find.text('Go'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Go'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
   });
 }

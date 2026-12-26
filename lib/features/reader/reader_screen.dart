@@ -42,11 +42,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   bool _isExiting = false;
   Timer? _saveDebounce;
   Timer? _unlockButtonTimer;
+  Future<void> _pendingSave = Future.value();
+  ReadingProgress? _savedProgress;
   int _pageCount = 0;
   bool _restoring = true;
-  bool _initialRestoreDone = false;
-  int? _pageBeforeMetrics;
-  double _zoomRatioBeforeMetrics = 1;
 
   @override
   void initState() {
@@ -65,7 +64,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     WidgetsBinding.instance.removeObserver(this);
     _saveDebounce?.cancel();
     _unlockButtonTimer?.cancel();
-    final progressSave = _persistProgress();
+    final progressSave = _isExiting ? _pendingSave : _persistProgress();
     if (!_isExiting && _controller.isReady && _document != null) {
       final libraryNotifier = ref.read(libraryProvider.notifier);
       unawaited(progressSave.then((_) => libraryNotifier.refresh()));
@@ -76,31 +75,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     _searcher.dispose();
     super.dispose();
-  }
-
-  @override
-  void didChangeMetrics() {
-    if (!_controller.isReady || !_initialRestoreDone) return;
-    _pageBeforeMetrics = _controller.pageNumber ?? _pageBeforeMetrics;
-    final cover = _controller.coverScale;
-    if (cover > 0) {
-      _zoomRatioBeforeMetrics = _controller.currentZoom / cover;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_restoreAfterResize());
-    });
-  }
-
-  Future<void> _restoreAfterResize() async {
-    final page = _pageBeforeMetrics;
-    if (!_controller.isReady || page == null || !_initialRestoreDone) return;
-    _restoring = true;
-    try {
-      await _applyPageAndZoom(_controller, page, _zoomRatioBeforeMetrics);
-    } finally {
-      _restoring = false;
-    }
-    _scheduleSave();
   }
 
   @override
@@ -131,6 +105,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     setState(() {
       _document = document;
       _filePath = path;
+      _savedProgress = library.progressFor(document.id);
     });
     unawaited(
       _finishDocumentOpen(library, document).catchError((
@@ -181,47 +156,61 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
-  Future<void> _persistProgress() async {
-    if (!_controller.isReady || _document == null || _restoring) return;
+  Future<void> _persistProgress() {
+    if (!_controller.isReady || _document == null || _restoring) {
+      return _pendingSave;
+    }
     final visible = _controller.visibleRect;
     final cover = _controller.coverScale;
+    final pageNumber = (_controller.pageNumber ?? 1).clamp(
+      1,
+      _controller.pageCount,
+    );
+    final pageRect = _controller.layout.pageLayouts[pageNumber - 1];
     final progress = ReadingProgress(
-      page: _controller.pageNumber ?? 1,
+      page: pageNumber,
       zoom: _controller.currentZoom,
       zoomRatio: cover > 0 ? _controller.currentZoom / cover : 1,
       offsetX: visible.left,
       offsetY: visible.top,
+      pageOffsetX: (visible.left - pageRect.left) / pageRect.width,
+      pageOffsetY: (visible.top - pageRect.top) / pageRect.height,
     );
     final library = ref.read(documentLibraryProvider);
-    await library.saveProgress(
-      _document!.id,
-      progress,
-      pageCount: _controller.pageCount,
+    final documentId = _document!.id;
+    final pageCount = _controller.pageCount;
+    final save = _pendingSave.then(
+      (_) => library.saveProgress(documentId, progress, pageCount: pageCount),
     );
+    _pendingSave = save.catchError(_reportBackgroundError);
+    return save;
   }
 
   Future<void> _restoreProgress(
     PdfViewerController controller,
     ReadingProgress saved,
   ) async {
+    final target = saved.page.clamp(1, controller.pageCount);
+    await controller.goToPage(pageNumber: target, duration: Duration.zero);
     final cover = controller.coverScale;
     final ratio = saved.zoomRatio > 0
         ? saved.zoomRatio
         : (saved.zoom > 0 && cover > 0 ? saved.zoom / cover : 1.0);
-    await _applyPageAndZoom(controller, saved.page, ratio);
-  }
-
-  Future<void> _applyPageAndZoom(
-    PdfViewerController controller,
-    int page,
-    double ratio,
-  ) async {
-    final target = page.clamp(1, controller.pageCount);
-    await controller.goToPage(pageNumber: target, duration: Duration.zero);
-    if (ratio > 1.05) {
+    final offsetX = saved.pageOffsetX;
+    final offsetY = saved.pageOffsetY;
+    if (offsetX != null && offsetY != null) {
+      final pageRect = controller.layout.pageLayouts[target - 1];
+      await controller.goToPosition(
+        documentOffset: Offset(
+          pageRect.left + offsetX * pageRect.width,
+          pageRect.top + offsetY * pageRect.height,
+        ),
+        zoom: cover * ratio,
+      );
+    } else if (ratio != 1) {
       await controller.setZoom(
         controller.visibleRect.center,
-        controller.coverScale * ratio,
+        cover * ratio,
         duration: Duration.zero,
       );
     }
@@ -341,6 +330,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             PdfViewer.file(
               _filePath!,
               controller: _controller,
+              initialPageNumber: _savedProgress?.page ?? 1,
               passwordProvider: () => showPdfPasswordDialog(context),
               params: PdfViewerParams(
                 backgroundColor: tokens.canvas,
@@ -351,7 +341,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   offset: const Offset(0, 2),
                 ),
                 layoutStrategy: layoutStrategy,
-                panAxis: PanAxis.free,
+                panAxis: switch (settings.readerPanMode) {
+                  ReaderPanMode.free => PanAxis.free,
+                  ReaderPanMode.aligned => PanAxis.aligned,
+                  ReaderPanMode.vertical => PanAxis.vertical,
+                  ReaderPanMode.horizontal => PanAxis.horizontal,
+                },
                 darkMode:
                     tokens.brightness == Brightness.dark &&
                         settings.invertPagesInDarkMode
@@ -375,15 +370,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   );
                   try {
                     await WidgetsBinding.instance.endOfFrame;
-                    final saved = ref
-                        .read(documentLibraryProvider)
-                        .progressFor(_document!.id);
+                    final saved = _savedProgress;
                     if (saved != null) {
                       await _restoreProgress(controller, saved);
                     }
                   } finally {
                     _restoring = false;
-                    _initialRestoreDone = true;
                     if (mounted) setState(() => _ready = true);
                   }
                 },
@@ -459,7 +451,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 );
                 if (page == null) return;
                 final clamped = page.clamp(1, _controller.pageCount);
-                await _controller.goToPage(pageNumber: clamped);
+                await _controller.goToPage(
+                  pageNumber: clamped,
+                  duration: Duration.zero,
+                );
+                _scheduleSave();
               },
               onToggleSelection: () async {
                 setState(() => _selectionEnabled = !_selectionEnabled);
@@ -479,11 +475,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   child: AnimatedOpacity(
                     duration: AppMetrics.fast,
                     opacity: _unlockButtonVisible ? 1 : 0,
-                    child: Center(
-                      child: IconButton.filledTonal(
-                        tooltip: 'Unlock reader controls',
-                        onPressed: _unlockControls,
-                        icon: const Icon(Icons.lock_open_rounded),
+                    child: Align(
+                      alignment: Alignment.topRight,
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          top:
+                              MediaQuery.viewPaddingOf(context).top +
+                              AppMetrics.tightGap,
+                          right:
+                              MediaQuery.viewPaddingOf(context).right +
+                              AppMetrics.tightGap,
+                        ),
+                        child: IconButton.filledTonal(
+                          tooltip: 'Unlock reader controls',
+                          onPressed: _unlockControls,
+                          icon: const Icon(Icons.lock_open_rounded),
+                        ),
                       ),
                     ),
                   ),
@@ -624,15 +631,25 @@ class _ReaderChrome extends StatelessWidget {
                             tooltip: 'View options',
                             onPressed: onViewOptions,
                           ),
-                          QuietIconButton(
-                            icon: selectionEnabled
-                                ? Icons.text_fields_rounded
-                                : Icons.text_fields_outlined,
-                            tooltip: selectionEnabled
+                          Tooltip(
+                            message: selectionEnabled
                                 ? 'Turn text selection off'
                                 : 'Turn text selection on',
-                            selected: selectionEnabled,
-                            onPressed: onToggleSelection,
+                            child: TextButton.icon(
+                              onPressed: onToggleSelection,
+                              style: TextButton.styleFrom(
+                                backgroundColor: selectionEnabled
+                                    ? theme.colorScheme.primaryContainer
+                                    : null,
+                                foregroundColor: selectionEnabled
+                                    ? theme.colorScheme.onPrimaryContainer
+                                    : theme.colorScheme.onSurface,
+                              ),
+                              icon: const Icon(Icons.text_fields_rounded),
+                              label: Text(
+                                selectionEnabled ? 'Text on' : 'Text off',
+                              ),
+                            ),
                           ),
                         ],
                       ),

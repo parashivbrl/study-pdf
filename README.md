@@ -19,7 +19,8 @@ Keep the bundle ID `com.parashivbrl.studypdf` unchanged so reading progress surv
 
 - Immersive reading with the status bar hidden and a lockable controls overlay
 - Single-page or two-page reading, fit-to-width or fit-page, with vertical scrolling
-- Recents library with restored position
+- Free, direction-locked, or automatically axis-aligned dragging while reading
+- Recents library with restored page, scroll position, and zoom
 - Table of contents, thumbnails, search, and jump to page
-- On-demand text selection
+- On-demand text selection with a visible on/off indicator
 - System, light, and dark appearance plus theme presets
