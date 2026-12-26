@@ -123,6 +123,80 @@ void main() {
     );
   });
 
+  testWidgets('view options fit on a phone without scrolling', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewPadding = const FakeViewPadding(
+      left: 59,
+      right: 59,
+      bottom: 21,
+    );
+    tester.view.padding = const FakeViewPadding(
+      left: 59,
+      right: 59,
+      bottom: 21,
+    );
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final theme = AppTheme.fromTokens(
+      ThemeTokens.resolve(
+        settings: const AppSettings(),
+        platformBrightness: Brightness.light,
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showReaderViewOptionsSheet(context: context),
+                child: const Text('Open view options'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open view options'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.byType(BottomSheet)).height,
+      lessThanOrEqualTo(300),
+      reason: 'sheet size: ${tester.getSize(find.byType(BottomSheet))}',
+    );
+    for (final label in ['Single page', 'Fit page', 'Horizontal']) {
+      expect(find.text(label).hitTestable(), findsOneWidget);
+    }
+    await tester.tap(find.text('Horizontal'));
+    await tester.pumpAndSettle();
+    expect(
+      prefs.getString('app.settings'),
+      contains('"readerPanMode":"horizontal"'),
+    );
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.byType(BottomSheet)).height,
+      lessThanOrEqualTo(430),
+    );
+    for (final label in ['Single page', 'Fit page', 'Horizontal']) {
+      expect(find.text(label).hitTestable(), findsOneWidget);
+    }
+  });
+
   testWidgets('page jump accepts a number and rejects invalid entries', (
     tester,
   ) async {

@@ -6,12 +6,12 @@ import '../../app/providers.dart';
 import '../../app/theme/app_metrics.dart';
 import '../../core/models/app_settings.dart';
 import '../../shared/widgets/segmented_control.dart';
-import '../../shared/widgets/settings_group.dart';
 
 Future<void> showReaderViewOptionsSheet({required BuildContext context}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (context) => const _ReaderViewOptionsSheet(),
   );
 }
@@ -24,11 +24,13 @@ class _ReaderViewOptionsSheet extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     return SafeArea(
+      left: false,
+      right: false,
       child: SingleChildScrollView(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             AppMetrics.pageInset,
-            AppMetrics.pageTop,
+            AppMetrics.tightGap,
             AppMetrics.pageInset,
             AppMetrics.tightGap,
           ),
@@ -37,78 +39,96 @@ class _ReaderViewOptionsSheet extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.only(bottom: AppMetrics.groupGap),
+                padding: const EdgeInsets.only(bottom: AppMetrics.tightGap),
                 child: Text(
                   'View options',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              SettingsGroup(
-                title: 'Page layout',
-                children: [
-                  SettingsRow(
-                    label: 'Pages',
-                    child: SegmentedControl<PageLayoutMode>(
-                      value: settings.pageLayoutMode,
-                      values: PageLayoutMode.values,
-                      labelOf: (value) => switch (value) {
-                        PageLayoutMode.single => 'Single page',
-                        PageLayoutMode.twoPage => 'Two pages',
-                      },
-                      onChanged: (value) => notifier.patch(
-                        (current) => current.copyWith(pageLayoutMode: value),
-                      ),
-                    ),
+              _ViewOption(
+                label: 'Page layout',
+                child: SegmentedControl<PageLayoutMode>(
+                  value: settings.pageLayoutMode,
+                  values: PageLayoutMode.values,
+                  labelOf: (value) => switch (value) {
+                    PageLayoutMode.single => 'Single page',
+                    PageLayoutMode.twoPage => 'Two pages',
+                  },
+                  onChanged: (value) => notifier.patch(
+                    (current) => current.copyWith(pageLayoutMode: value),
                   ),
-                ],
+                ),
               ),
-              SettingsGroup(
-                title: 'Page fit',
-                children: [
-                  SettingsRow(
-                    label: 'Zoom',
-                    child: SegmentedControl<PageFitMode>(
-                      value: settings.pageFitMode,
-                      values: PageFitMode.values,
-                      labelOf: (value) => switch (value) {
-                        PageFitMode.width => 'Fit width',
-                        PageFitMode.page => 'Fit page',
-                      },
-                      onChanged: (value) => notifier.patch(
-                        (current) => current.copyWith(pageFitMode: value),
-                      ),
-                    ),
+              const SizedBox(height: 4),
+              _ViewOption(
+                label: 'Page fit',
+                child: SegmentedControl<PageFitMode>(
+                  value: settings.pageFitMode,
+                  values: PageFitMode.values,
+                  labelOf: (value) => switch (value) {
+                    PageFitMode.width => 'Fit width',
+                    PageFitMode.page => 'Fit page',
+                  },
+                  onChanged: (value) => notifier.patch(
+                    (current) => current.copyWith(pageFitMode: value),
                   ),
-                ],
+                ),
               ),
-              SettingsGroup(
-                title: 'Pan direction',
-                children: [
-                  SettingsRow(
-                    label: 'Drag direction',
-                    subtitle:
-                        'Auto locks each drag to its strongest direction. '
-                        'Horizontal lock prevents vertical page scrolling.',
-                    child: SegmentedControl<ReaderPanMode>(
-                      value: settings.readerPanMode,
-                      values: ReaderPanMode.values,
-                      labelOf: (value) => switch (value) {
-                        ReaderPanMode.free => 'Free',
-                        ReaderPanMode.aligned => 'Auto',
-                        ReaderPanMode.vertical => 'Vertical',
-                        ReaderPanMode.horizontal => 'Horizontal',
-                      },
-                      onChanged: (value) => notifier.patch(
-                        (current) => current.copyWith(readerPanMode: value),
-                      ),
-                    ),
+              const SizedBox(height: 4),
+              _ViewOption(
+                label: 'Pan direction',
+                child: SegmentedControl<ReaderPanMode>(
+                  value: settings.readerPanMode,
+                  values: ReaderPanMode.values,
+                  labelOf: (value) => switch (value) {
+                    ReaderPanMode.free => 'Free',
+                    ReaderPanMode.aligned => 'Auto',
+                    ReaderPanMode.vertical => 'Vertical',
+                    ReaderPanMode.horizontal => 'Horizontal',
+                  },
+                  onChanged: (value) => notifier.patch(
+                    (current) => current.copyWith(readerPanMode: value),
                   ),
-                ],
+                ),
+              ),
+              const SizedBox(height: AppMetrics.tightGap),
+              Text(
+                'Auto locks each drag to one axis. '
+                'Horizontal prevents vertical page scrolling.',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ViewOption extends StatelessWidget {
+  const _ViewOption({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = Text(label, style: Theme.of(context).textTheme.titleSmall);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 460) {
+          return Row(
+            children: [
+              SizedBox(width: 120, child: title),
+              Expanded(child: child),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [title, const SizedBox(height: 4), child],
+        );
+      },
     );
   }
 }
