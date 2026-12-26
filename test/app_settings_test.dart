@@ -7,7 +7,8 @@ void main() {
     const settings = AppSettings(
       appearanceMode: AppearanceMode.dark,
       themePreset: ThemePreset.sepia,
-      scrollMode: ScrollMode.horizontal,
+      pageLayoutMode: PageLayoutMode.twoPage,
+      pageFitMode: PageFitMode.page,
       homeLayout: HomeLayout.grid,
       keepScreenOn: false,
       textSelectionEnabled: true,
@@ -16,10 +17,18 @@ void main() {
     final restored = AppSettings.fromJson(settings.toJson());
     expect(restored.appearanceMode, AppearanceMode.dark);
     expect(restored.themePreset, ThemePreset.sepia);
-    expect(restored.scrollMode, ScrollMode.horizontal);
+    expect(restored.pageLayoutMode, PageLayoutMode.twoPage);
+    expect(restored.pageFitMode, PageFitMode.page);
     expect(restored.homeLayout, HomeLayout.grid);
     expect(restored.keepScreenOn, isFalse);
     expect(restored.textSelectionEnabled, isTrue);
+  });
+
+  test('reader defaults are single page and fit width', () {
+    final restored = AppSettings.fromJson({'scrollMode': 'horizontal'});
+
+    expect(restored.pageLayoutMode, PageLayoutMode.single);
+    expect(restored.pageFitMode, PageFitMode.width);
   });
 
   test('reading progress round-trip through json', () {

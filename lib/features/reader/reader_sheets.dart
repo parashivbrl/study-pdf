@@ -1,7 +1,91 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../../app/providers.dart';
 import '../../app/theme/app_metrics.dart';
+import '../../core/models/app_settings.dart';
+import '../../shared/widgets/segmented_control.dart';
+import '../../shared/widgets/settings_group.dart';
+
+Future<void> showReaderViewOptionsSheet({required BuildContext context}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (context) => const _ReaderViewOptionsSheet(),
+  );
+}
+
+class _ReaderViewOptionsSheet extends ConsumerWidget {
+  const _ReaderViewOptionsSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final notifier = ref.read(settingsProvider.notifier);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppMetrics.pageInset,
+          AppMetrics.pageTop,
+          AppMetrics.pageInset,
+          AppMetrics.tightGap,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppMetrics.groupGap),
+              child: Text(
+                'View options',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            SettingsGroup(
+              title: 'Page layout',
+              children: [
+                SettingsRow(
+                  label: 'Pages',
+                  child: SegmentedControl<PageLayoutMode>(
+                    value: settings.pageLayoutMode,
+                    values: PageLayoutMode.values,
+                    labelOf: (value) => switch (value) {
+                      PageLayoutMode.single => 'Single page',
+                      PageLayoutMode.twoPage => 'Two pages',
+                    },
+                    onChanged: (value) => notifier.patch(
+                      (current) => current.copyWith(pageLayoutMode: value),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            SettingsGroup(
+              title: 'Page fit',
+              children: [
+                SettingsRow(
+                  label: 'Zoom',
+                  child: SegmentedControl<PageFitMode>(
+                    value: settings.pageFitMode,
+                    values: PageFitMode.values,
+                    labelOf: (value) => switch (value) {
+                      PageFitMode.width => 'Fit width',
+                      PageFitMode.page => 'Fit page',
+                    },
+                    onChanged: (value) => notifier.patch(
+                      (current) => current.copyWith(pageFitMode: value),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 Future<void> showOutlineSheet({
   required BuildContext context,

@@ -52,12 +52,12 @@ Install these before the first iPhone build:
 Sideloading tools:
 
 * **iTunes for Windows**, desktop installer from [apple.com](https://www.apple.com/itunes/download/), **not** the Microsoft Store
-* **iCloud for Windows**, desktop installer from [apple.com](https://support.apple.com/icloud), **not** the Microsoft Store
+* **iCloud for Windows** is optional for sideloading. Apple's current official download is the [Microsoft Store version](https://support.apple.com/en-us/103232); there is no separate desktop installer to download from apple.com.
 * **Sideloadly** from [sideloadly.io](https://sideloadly.io)
 
-You do not need to sign in to iTunes or iCloud. Sideloadly needs the Apple USB and Bonjour components those desktop installers provide.
+You do not need to sign in to iTunes or iCloud. Do not uninstall the Microsoft Store iCloud app just to sideload.
 
-If **Apple Devices**, Store iTunes, or Store iCloud is installed, uninstall them first. Those Store packages often prevent Sideloadly from seeing the iPhone. After installing the apple.com versions, restart Windows.
+If the iPhone is not detected, first confirm that the desktop iTunes version is installed, connect the unlocked phone, tap **Trust**, then restart Windows and try another USB port or cable. Sideloadly's device-detection troubleshooting may also recommend reinstalling Apple's device support components.
 
 ---
 

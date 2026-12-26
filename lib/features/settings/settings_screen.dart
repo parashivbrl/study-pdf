@@ -123,17 +123,31 @@ class SettingsScreen extends ConsumerWidget {
                       title: 'Reading',
                       children: [
                         SettingsRow(
-                          label: 'Scroll',
-                          child: SegmentedControl<ScrollMode>(
-                            value: settings.scrollMode,
-                            values: ScrollMode.values,
+                          label: 'Page layout',
+                          child: SegmentedControl<PageLayoutMode>(
+                            value: settings.pageLayoutMode,
+                            values: PageLayoutMode.values,
                             labelOf: (value) => switch (value) {
-                              ScrollMode.vertical => 'Vertical',
-                              ScrollMode.horizontal => 'Horizontal',
-                              ScrollMode.followOrientation => 'Follow',
+                              PageLayoutMode.single => 'Single page',
+                              PageLayoutMode.twoPage => 'Two pages',
                             },
                             onChanged: (value) => notifier.patch(
-                              (current) => current.copyWith(scrollMode: value),
+                              (current) =>
+                                  current.copyWith(pageLayoutMode: value),
+                            ),
+                          ),
+                        ),
+                        SettingsRow(
+                          label: 'Page fit',
+                          child: SegmentedControl<PageFitMode>(
+                            value: settings.pageFitMode,
+                            values: PageFitMode.values,
+                            labelOf: (value) => switch (value) {
+                              PageFitMode.width => 'Fit width',
+                              PageFitMode.page => 'Fit page',
+                            },
+                            onChanged: (value) => notifier.patch(
+                              (current) => current.copyWith(pageFitMode: value),
                             ),
                           ),
                         ),
@@ -209,7 +223,7 @@ class _ThemePicker extends StatelessWidget {
         final columns = constraints.maxWidth >= 460 ? 5 : 3;
         final chipWidth =
             (constraints.maxWidth - AppMetrics.tightGap * (columns - 1)) /
-                columns;
+            columns;
         return Wrap(
           spacing: AppMetrics.tightGap,
           runSpacing: AppMetrics.tightGap,

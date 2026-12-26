@@ -120,16 +120,6 @@ class DocumentLibrary {
     return updated;
   }
 
-  Future<void> updateProgressMeta({
-    required String id,
-    required int pageCount,
-    required int lastPage,
-  }) async {
-    final current = byId(id);
-    if (current == null) return;
-    await _replace(current.copyWith(pageCount: pageCount, lastPage: lastPage));
-  }
-
   Future<void> remove(String id) async {
     final current = byId(id);
     if (current != null) {
@@ -161,15 +151,21 @@ class DocumentLibrary {
     return null;
   }
 
-  Future<void> saveProgress(String id, ReadingProgress progress) async {
+  Future<void> saveProgress(
+    String id,
+    ReadingProgress progress, {
+    required int pageCount,
+  }) async {
     final map = _progressMap();
     map[id] = progress.toJson();
     await _store.writeMap(_progressKey, map);
-    await updateProgressMeta(
-      id: id,
-      pageCount: byId(id)?.pageCount ?? 0,
-      lastPage: progress.page,
-    );
+    final current = byId(id);
+    if (current != null &&
+        (current.pageCount != pageCount || current.lastPage != progress.page)) {
+      await _replace(
+        current.copyWith(pageCount: pageCount, lastPage: progress.page),
+      );
+    }
   }
 
   LibraryDocument? _findDuplicate(String originalName, int byteLength) {

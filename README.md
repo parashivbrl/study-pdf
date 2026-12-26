@@ -17,9 +17,9 @@ Keep the bundle ID `com.parashivbrl.studypdf` unchanged so reading progress surv
 
 ## Features
 
-- Full-screen reading with hidden chrome
+- Immersive reading with the status bar hidden and a lockable controls overlay
+- Single-page or two-page reading, fit-to-width or fit-page, with vertical scrolling
 - Recents library with restored position
-- Vertical or horizontal scrolling
 - Table of contents, thumbnails, search, and jump to page
 - On-demand text selection
 - System, light, and dark appearance plus theme presets

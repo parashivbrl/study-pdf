@@ -2,7 +2,9 @@ enum AppearanceMode { system, light, dark }
 
 enum ThemePreset { paper, ink, sepia, night, custom }
 
-enum ScrollMode { vertical, horizontal, followOrientation }
+enum PageLayoutMode { single, twoPage }
+
+enum PageFitMode { width, page }
 
 enum HomeLayout { list, grid }
 
@@ -10,7 +12,8 @@ class AppSettings {
   const AppSettings({
     this.appearanceMode = AppearanceMode.system,
     this.themePreset = ThemePreset.paper,
-    this.scrollMode = ScrollMode.vertical,
+    this.pageLayoutMode = PageLayoutMode.single,
+    this.pageFitMode = PageFitMode.width,
     this.homeLayout = HomeLayout.list,
     this.keepScreenOn = true,
     this.textSelectionEnabled = false,
@@ -21,7 +24,8 @@ class AppSettings {
 
   final AppearanceMode appearanceMode;
   final ThemePreset themePreset;
-  final ScrollMode scrollMode;
+  final PageLayoutMode pageLayoutMode;
+  final PageFitMode pageFitMode;
   final HomeLayout homeLayout;
   final bool keepScreenOn;
   final bool textSelectionEnabled;
@@ -32,7 +36,8 @@ class AppSettings {
   AppSettings copyWith({
     AppearanceMode? appearanceMode,
     ThemePreset? themePreset,
-    ScrollMode? scrollMode,
+    PageLayoutMode? pageLayoutMode,
+    PageFitMode? pageFitMode,
     HomeLayout? homeLayout,
     bool? keepScreenOn,
     bool? textSelectionEnabled,
@@ -43,7 +48,8 @@ class AppSettings {
     return AppSettings(
       appearanceMode: appearanceMode ?? this.appearanceMode,
       themePreset: themePreset ?? this.themePreset,
-      scrollMode: scrollMode ?? this.scrollMode,
+      pageLayoutMode: pageLayoutMode ?? this.pageLayoutMode,
+      pageFitMode: pageFitMode ?? this.pageFitMode,
       homeLayout: homeLayout ?? this.homeLayout,
       keepScreenOn: keepScreenOn ?? this.keepScreenOn,
       textSelectionEnabled: textSelectionEnabled ?? this.textSelectionEnabled,
@@ -57,7 +63,8 @@ class AppSettings {
   Map<String, Object?> toJson() => {
     'appearanceMode': appearanceMode.name,
     'themePreset': themePreset.name,
-    'scrollMode': scrollMode.name,
+    'pageLayoutMode': pageLayoutMode.name,
+    'pageFitMode': pageFitMode.name,
     'homeLayout': homeLayout.name,
     'keepScreenOn': keepScreenOn,
     'textSelectionEnabled': textSelectionEnabled,
@@ -78,10 +85,15 @@ class AppSettings {
         json['themePreset'] as String?,
         ThemePreset.paper,
       ),
-      scrollMode: _enumByName(
-        ScrollMode.values,
-        json['scrollMode'] as String?,
-        ScrollMode.vertical,
+      pageLayoutMode: _enumByName(
+        PageLayoutMode.values,
+        json['pageLayoutMode'] as String?,
+        PageLayoutMode.single,
+      ),
+      pageFitMode: _enumByName(
+        PageFitMode.values,
+        json['pageFitMode'] as String?,
+        PageFitMode.width,
       ),
       homeLayout: _enumByName(
         HomeLayout.values,

@@ -10,6 +10,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../app/providers.dart';
 import '../../app/theme/app_metrics.dart';
 import '../../app/theme/theme_tokens.dart';
+import '../../core/library/document_library.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/models/library_document.dart';
 import '../../core/models/reading_progress.dart';
@@ -36,8 +37,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   bool _chromeVisible = false;
   bool _ready = false;
   bool _selectionEnabled = false;
-  bool _zoomedIn = false;
+  bool _controlsLocked = false;
+  bool _unlockButtonVisible = false;
+  bool _isExiting = false;
   Timer? _saveDebounce;
+  Timer? _unlockButtonTimer;
   int _pageCount = 0;
   bool _restoring = true;
   bool _initialRestoreDone = false;
@@ -49,8 +53,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _searcher = PdfTextSearcher(_controller);
-    _controller.addListener(_onViewerChanged);
     _selectionEnabled = ref.read(settingsProvider).textSelectionEnabled;
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+    );
     _load();
   }
 
@@ -58,20 +64,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _saveDebounce?.cancel();
-    unawaited(_persistProgress());
+    _unlockButtonTimer?.cancel();
+    final progressSave = _persistProgress();
+    if (!_isExiting && _controller.isReady && _document != null) {
+      final libraryNotifier = ref.read(libraryProvider.notifier);
+      unawaited(progressSave.then((_) => libraryNotifier.refresh()));
+    } else {
+      unawaited(progressSave);
+    }
     unawaited(WakelockPlus.disable());
-    _controller.removeListener(_onViewerChanged);
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     _searcher.dispose();
     super.dispose();
-  }
-
-  void _onViewerChanged() {
-    if (!_controller.isReady || _restoring) return;
-    final zoomed = _controller.currentZoom > _controller.coverScale * 1.05;
-    if (zoomed != _zoomedIn && mounted) {
-      setState(() => _zoomedIn = zoomed);
-    }
-    _scheduleSave();
   }
 
   @override
@@ -123,21 +127,54 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       });
       return;
     }
-    await library.touch(document);
-    await library.setLastDocumentId(document.id);
-    await library.ensureThumbnail(document);
-    await ref.read(libraryProvider.notifier).refresh();
     if (!mounted) return;
     setState(() {
       _document = document;
       _filePath = path;
     });
+    unawaited(
+      _finishDocumentOpen(library, document).catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stackTrace),
+        );
+      }),
+    );
     await _syncWakelock();
   }
 
-  Future<void> _syncWakelock() async {
-    final keepOn = ref.read(settingsProvider).keepScreenOn;
-    if (keepOn) {
+  Future<void> _finishDocumentOpen(
+    DocumentLibrary library,
+    LibraryDocument document,
+  ) async {
+    await library.setLastDocumentId(document.id);
+    if (!mounted || _isExiting) return;
+    await library.touch(document);
+    if (!mounted || _isExiting) return;
+    await ref.read(libraryProvider.notifier).refresh();
+    if (!mounted || _isExiting) return;
+    unawaited(
+      library.ensureThumbnail(document).catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
+        _reportBackgroundError(error, stackTrace);
+      }),
+    );
+  }
+
+  void _reportBackgroundError(Object error, StackTrace stackTrace) {
+    FlutterError.reportError(
+      FlutterErrorDetails(exception: error, stack: stackTrace),
+    );
+  }
+
+  Future<void> _syncWakelock([bool? keepScreenOn]) async {
+    final shouldKeepOn =
+        keepScreenOn ?? ref.read(settingsProvider).keepScreenOn;
+    if (shouldKeepOn) {
       await WakelockPlus.enable();
     } else {
       await WakelockPlus.disable();
@@ -156,13 +193,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       offsetY: visible.top,
     );
     final library = ref.read(documentLibraryProvider);
-    await library.saveProgress(_document!.id, progress);
-    await library.updateProgressMeta(
-      id: _document!.id,
+    await library.saveProgress(
+      _document!.id,
+      progress,
       pageCount: _controller.pageCount,
-      lastPage: progress.page,
     );
-    await ref.read(libraryProvider.notifier).refresh();
   }
 
   Future<void> _restoreProgress(
@@ -207,26 +242,48 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final zoomed = controller.currentZoom > controller.coverScale * 1.05;
     if (zoomed) {
       await controller.setZoom(details.documentPosition, controller.coverScale);
+      _scheduleSave();
       return;
     }
     await controller.zoomUpOnLocalPosition(
       localPosition: details.localPosition,
     );
+    _scheduleSave();
   }
 
-  Axis _scrollAxis(AppSettings settings, Orientation orientation) {
-    return switch (settings.scrollMode) {
-      ScrollMode.vertical => Axis.vertical,
-      ScrollMode.horizontal => Axis.horizontal,
-      ScrollMode.followOrientation =>
-        orientation == Orientation.landscape ? Axis.horizontal : Axis.vertical,
-    };
+  void _lockControls() {
+    _unlockButtonTimer?.cancel();
+    setState(() {
+      _controlsLocked = true;
+      _chromeVisible = false;
+      _unlockButtonVisible = false;
+    });
+  }
+
+  void _showUnlockButton() {
+    _unlockButtonTimer?.cancel();
+    setState(() => _unlockButtonVisible = true);
+    _unlockButtonTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _unlockButtonVisible = false);
+    });
+  }
+
+  void _unlockControls() {
+    _unlockButtonTimer?.cancel();
+    setState(() {
+      _controlsLocked = false;
+      _unlockButtonVisible = false;
+      _chromeVisible = true;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(settingsProvider, (previous, next) {
-      unawaited(_syncWakelock());
+    ref.listen(settingsProvider.select((settings) => settings.keepScreenOn), (
+      previous,
+      next,
+    ) {
+      unawaited(_syncWakelock(next));
     });
 
     final settings = ref.watch(settingsProvider);
@@ -234,8 +291,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       settings: settings,
       platformBrightness: MediaQuery.platformBrightnessOf(context),
     );
-    final orientation = MediaQuery.orientationOf(context);
-    final axis = _scrollAxis(settings, orientation);
+    final fitMode = switch (settings.pageFitMode) {
+      PageFitMode.width => PdfFitMode.fill,
+      PageFitMode.page => PdfFitMode.fit,
+    };
+    final layoutStrategy = switch (settings.pageLayoutMode) {
+      PageLayoutMode.single => SequentialPagesLayout(
+        scrollDirection: Axis.vertical,
+        fitMode: fitMode,
+        margin: AppMetrics.itemGap,
+        spacing: AppMetrics.itemGap,
+      ),
+      PageLayoutMode.twoPage => FacingPagesLayout(
+        fitMode: fitMode,
+        margin: AppMetrics.itemGap,
+        singlePagesFillAvailableWidth: true,
+      ),
+    };
 
     if (_error != null) {
       return _ReaderMessage(
@@ -278,17 +350,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   spreadRadius: 0,
                   offset: const Offset(0, 2),
                 ),
-                layoutStrategy: SequentialPagesLayout(
-                  scrollDirection: axis,
-                  fitMode: PdfFitMode.fill,
-                  margin: AppMetrics.itemGap,
-                  spacing: AppMetrics.itemGap,
-                ),
-                panAxis: _zoomedIn
-                    ? PanAxis.free
-                    : (axis == Axis.horizontal
-                          ? PanAxis.horizontal
-                          : PanAxis.vertical),
+                layoutStrategy: layoutStrategy,
+                panAxis: PanAxis.free,
                 darkMode:
                     tokens.brightness == Brightness.dark &&
                         settings.invertPagesInDarkMode
@@ -299,8 +362,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 ),
                 pagePaintCallbacks: [_searcher.pageTextMatchPaintCallback],
                 onViewerReady: (document, controller) async {
-                  _outline = await document.loadOutline();
                   _pageCount = document.pages.length;
+                  unawaited(
+                    document
+                        .loadOutline()
+                        .then((outline) {
+                          if (mounted) setState(() => _outline = outline);
+                        })
+                        .catchError((Object error, StackTrace stackTrace) {
+                          _reportBackgroundError(error, stackTrace);
+                        }),
+                  );
                   try {
                     await WidgetsBinding.instance.endOfFrame;
                     final saved = ref
@@ -322,7 +394,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 onInteractionEnd: (_) => _scheduleSave(),
                 onGeneralTap: (context, controller, details) {
                   if (details.type == PdfViewerGeneralTapType.tap) {
-                    setState(() => _chromeVisible = !_chromeVisible);
+                    if (_controlsLocked) {
+                      _showUnlockButton();
+                    } else {
+                      setState(() => _chromeVisible = !_chromeVisible);
+                    }
                     return true;
                   }
                   if (details.type == PdfViewerGeneralTapType.doubleTap) {
@@ -344,17 +420,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             _ReaderChrome(
               visible: _chromeVisible,
               title: _document?.title ?? 'PDF',
+              controlsLocked: _controlsLocked,
               pageLabel: _ready
                   ? '${_controller.pageNumber ?? 1} / $_pageCount'
                   : '',
               selectionEnabled: _selectionEnabled,
               onBack: () async {
+                _isExiting = true;
+                _saveDebounce?.cancel();
                 await _persistProgress();
                 await ref.read(documentLibraryProvider).setLastDocumentId(null);
+                await ref.read(libraryProvider.notifier).refresh();
                 if (context.mounted) Navigator.pop(context);
               },
               onSearch: () =>
                   showSearchSheet(context: context, searcher: _searcher),
+              onLockControls: _lockControls,
+              onViewOptions: () => showReaderViewOptionsSheet(context: context),
               onOutline: () => showOutlineSheet(
                 context: context,
                 outline: _outline,
@@ -390,6 +472,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     );
               },
             ),
+            if (_controlsLocked)
+              Positioned.fill(
+                child: IgnorePointer(
+                  ignoring: !_unlockButtonVisible,
+                  child: AnimatedOpacity(
+                    duration: AppMetrics.fast,
+                    opacity: _unlockButtonVisible ? 1 : 0,
+                    child: Center(
+                      child: IconButton.filledTonal(
+                        tooltip: 'Unlock reader controls',
+                        onPressed: _unlockControls,
+                        icon: const Icon(Icons.lock_open_rounded),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -401,10 +500,13 @@ class _ReaderChrome extends StatelessWidget {
   const _ReaderChrome({
     required this.visible,
     required this.title,
+    required this.controlsLocked,
     required this.pageLabel,
     required this.selectionEnabled,
     required this.onBack,
     required this.onSearch,
+    required this.onLockControls,
+    required this.onViewOptions,
     required this.onOutline,
     required this.onThumbnails,
     required this.onJump,
@@ -413,10 +515,13 @@ class _ReaderChrome extends StatelessWidget {
 
   final bool visible;
   final String title;
+  final bool controlsLocked;
   final String pageLabel;
   final bool selectionEnabled;
   final VoidCallback onBack;
   final VoidCallback onSearch;
+  final VoidCallback onLockControls;
+  final VoidCallback onViewOptions;
   final VoidCallback onOutline;
   final VoidCallback onThumbnails;
   final VoidCallback onJump;
@@ -478,6 +583,13 @@ class _ReaderChrome extends StatelessWidget {
                             tooltip: 'Pages',
                             onPressed: onThumbnails,
                           ),
+                          QuietIconButton(
+                            icon: controlsLocked
+                                ? Icons.lock_rounded
+                                : Icons.lock_outline_rounded,
+                            tooltip: 'Lock controls',
+                            onPressed: onLockControls,
+                          ),
                         ],
                       ),
                     ),
@@ -507,6 +619,11 @@ class _ReaderChrome extends StatelessWidget {
                             child: Text(pageLabel.isEmpty ? 'Page' : pageLabel),
                           ),
                           const Spacer(),
+                          QuietIconButton(
+                            icon: Icons.tune_rounded,
+                            tooltip: 'View options',
+                            onPressed: onViewOptions,
+                          ),
                           QuietIconButton(
                             icon: selectionEnabled
                                 ? Icons.text_fields_rounded
