@@ -1,0 +1,65 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    name: Build unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.4"
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Install packages
+        run: flutter pub get
+
+      - name: Install CocoaPods if needed
+        run: |
+          if [[ -f ios/Podfile ]]; then
+            cd ios
+            pod install --repo-update
+          else
+            echo "No Podfile; Flutter will use Swift Package Manager."
+          fi
+
+      - name: Build iOS without codesign
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_DIR="build/ios/iphoneos/Runner.app"
+          if [[ ! -d "$APP_DIR" ]]; then
+            echo "Runner.app was not produced"
+            exit 1
+          fi
+          STAGING="build/ios/sideload"
+          rm -rf "$STAGING"
+          mkdir -p "$STAGING/Payload"
+          cp -R "$APP_DIR" "$STAGING/Payload/"
+          (
+            cd "$STAGING"
+            zip -qry "../StudyPDF-unsigned.ipa" Payload
+          )
+          ls -lh build/ios/StudyPDF-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa
+          path: build/ios/StudyPDF-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,50 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:study_pdf/core/models/app_settings.dart';
+import 'package:study_pdf/core/models/reading_progress.dart';
+
+void main() {
+  test('settings round-trip through json', () {
+    const settings = AppSettings(
+      appearanceMode: AppearanceMode.dark,
+      themePreset: ThemePreset.sepia,
+      scrollMode: ScrollMode.horizontal,
+      homeLayout: HomeLayout.grid,
+      keepScreenOn: false,
+      textSelectionEnabled: true,
+    );
+
+    final restored = AppSettings.fromJson(settings.toJson());
+    expect(restored.appearanceMode, AppearanceMode.dark);
+    expect(restored.themePreset, ThemePreset.sepia);
+    expect(restored.scrollMode, ScrollMode.horizontal);
+    expect(restored.homeLayout, HomeLayout.grid);
+    expect(restored.keepScreenOn, isFalse);
+    expect(restored.textSelectionEnabled, isTrue);
+  });
+
+  test('reading progress round-trip through json', () {
+    const progress = ReadingProgress(
+      page: 12,
+      zoom: 1.4,
+      zoomRatio: 1.8,
+      offsetX: 20,
+      offsetY: 480,
+    );
+    final restored = ReadingProgress.fromJson(progress.toJson());
+    expect(restored.page, 12);
+    expect(restored.zoom, 1.4);
+    expect(restored.zoomRatio, 1.8);
+    expect(restored.offsetY, 480);
+  });
+
+  test('legacy reading progress without zoomRatio still loads', () {
+    final restored = ReadingProgress.fromJson({
+      'page': 16,
+      'zoom': 1.0,
+      'offsetX': 120.0,
+      'offsetY': 0.0,
+    });
+    expect(restored.page, 16);
+    expect(restored.zoomRatio, 0);
+  });
+}

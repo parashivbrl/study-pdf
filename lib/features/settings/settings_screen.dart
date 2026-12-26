@@ -1,0 +1,364 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/providers.dart';
+import '../../app/theme/app_metrics.dart';
+import '../../app/theme/theme_tokens.dart';
+import '../../core/models/app_settings.dart';
+import '../../shared/widgets/app_page.dart';
+import '../../shared/widgets/quiet_icon_button.dart';
+import '../../shared/widgets/segmented_control.dart';
+import '../../shared/widgets/settings_group.dart';
+
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final notifier = ref.read(settingsProvider.notifier);
+
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: AppPage(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppMetrics.pageInset - AppMetrics.iconOpticalInset,
+                  AppMetrics.tightGap,
+                  AppMetrics.pageInset,
+                  AppMetrics.tightGap,
+                ),
+                child: Row(
+                  children: [
+                    QuietIconButton(
+                      tooltip: 'Back',
+                      icon: Icons.arrow_back_rounded,
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                    const SizedBox(width: 4),
+                    Text('Preferences', style: theme.textTheme.headlineSmall),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppMetrics.pageInset,
+                    AppMetrics.tightGap,
+                    AppMetrics.pageInset,
+                    AppMetrics.pageBottom,
+                  ),
+                  children: [
+                    SettingsGroup(
+                      title: 'Appearance',
+                      children: [
+                        SettingsRow(
+                          label: 'Mode',
+                          child: SegmentedControl<AppearanceMode>(
+                            value: settings.appearanceMode,
+                            values: AppearanceMode.values,
+                            labelOf: (value) => switch (value) {
+                              AppearanceMode.system => 'System',
+                              AppearanceMode.light => 'Light',
+                              AppearanceMode.dark => 'Dark',
+                            },
+                            onChanged: (value) => notifier.patch(
+                              (current) =>
+                                  current.copyWith(appearanceMode: value),
+                            ),
+                          ),
+                        ),
+                        SettingsRow(
+                          label: 'Theme',
+                          child: _ThemePicker(
+                            value: settings.themePreset,
+                            settings: settings,
+                            onChanged: (value) => notifier.patch(
+                              (current) => current.copyWith(themePreset: value),
+                            ),
+                          ),
+                        ),
+                        if (settings.themePreset == ThemePreset.custom) ...[
+                          SettingsRow(
+                            label: 'Accent',
+                            child: _SwatchRow(
+                              color: Color(settings.customAccent),
+                              onPick: (color) => notifier.patch(
+                                (current) => current.copyWith(
+                                  customAccent: color.toARGB32(),
+                                ),
+                              ),
+                            ),
+                          ),
+                          SettingsRow(
+                            label: 'Canvas',
+                            child: _SwatchRow(
+                              color: Color(settings.customCanvas),
+                              onPick: (color) => notifier.patch(
+                                (current) => current.copyWith(
+                                  customCanvas: color.toARGB32(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        SettingsRow(
+                          label: 'Invert pages in dark mode',
+                          trailing: Switch(
+                            value: settings.invertPagesInDarkMode,
+                            onChanged: (value) => notifier.patch(
+                              (current) => current.copyWith(
+                                invertPagesInDarkMode: value,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SettingsGroup(
+                      title: 'Reading',
+                      children: [
+                        SettingsRow(
+                          label: 'Scroll',
+                          child: SegmentedControl<ScrollMode>(
+                            value: settings.scrollMode,
+                            values: ScrollMode.values,
+                            labelOf: (value) => switch (value) {
+                              ScrollMode.vertical => 'Vertical',
+                              ScrollMode.horizontal => 'Horizontal',
+                              ScrollMode.followOrientation => 'Follow',
+                            },
+                            onChanged: (value) => notifier.patch(
+                              (current) => current.copyWith(scrollMode: value),
+                            ),
+                          ),
+                        ),
+                        SettingsRow(
+                          label: 'Keep screen on',
+                          subtitle: 'While a PDF is open',
+                          trailing: Switch(
+                            value: settings.keepScreenOn,
+                            onChanged: (value) => notifier.patch(
+                              (current) =>
+                                  current.copyWith(keepScreenOn: value),
+                            ),
+                          ),
+                        ),
+                        SettingsRow(
+                          label: 'Text selection',
+                          subtitle: 'Off by default',
+                          trailing: Switch(
+                            value: settings.textSelectionEnabled,
+                            onChanged: (value) => notifier.patch(
+                              (current) =>
+                                  current.copyWith(textSelectionEnabled: value),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SettingsGroup(
+                      title: 'Library',
+                      children: [
+                        SettingsRow(
+                          label: 'Home layout',
+                          child: SegmentedControl<HomeLayout>(
+                            value: settings.homeLayout,
+                            values: HomeLayout.values,
+                            labelOf: (value) => switch (value) {
+                              HomeLayout.list => 'List',
+                              HomeLayout.grid => 'Grid',
+                            },
+                            onChanged: (value) => notifier.patch(
+                              (current) => current.copyWith(homeLayout: value),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemePicker extends StatelessWidget {
+  const _ThemePicker({
+    required this.value,
+    required this.settings,
+    required this.onChanged,
+  });
+
+  final ThemePreset value;
+  final AppSettings settings;
+  final ValueChanged<ThemePreset> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 460 ? 5 : 3;
+        final chipWidth =
+            (constraints.maxWidth - AppMetrics.tightGap * (columns - 1)) /
+                columns;
+        return Wrap(
+          spacing: AppMetrics.tightGap,
+          runSpacing: AppMetrics.tightGap,
+          children: [
+            for (final preset in ThemePreset.values)
+              SizedBox(
+                width: chipWidth,
+                child: _ThemeChip(
+                  preset: preset,
+                  selected: preset == value,
+                  settings: settings,
+                  onTap: () => onChanged(preset),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ThemeChip extends StatelessWidget {
+  const _ThemeChip({
+    required this.preset,
+    required this.selected,
+    required this.settings,
+    required this.onTap,
+  });
+
+  final ThemePreset preset;
+  final bool selected;
+  final AppSettings settings;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final preview = ThemeTokens.resolve(
+      settings: settings.copyWith(
+        themePreset: preset,
+        appearanceMode: AppearanceMode.light,
+      ),
+      platformBrightness: Brightness.light,
+    );
+    final label = switch (preset) {
+      ThemePreset.paper => 'Paper',
+      ThemePreset.ink => 'Ink',
+      ThemePreset.sepia => 'Sepia',
+      ThemePreset.night => 'Night',
+      ThemePreset.custom => 'Custom',
+    };
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: AppMetrics.fast,
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
+        decoration: BoxDecoration(
+          color: theme.scaffoldBackgroundColor,
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+          border: Border.all(
+            color: selected ? theme.colorScheme.primary : theme.dividerColor,
+            width: selected ? 1.6 : 1,
+          ),
+        ),
+        child: Column(
+          children: [
+            Container(
+              height: 36,
+              decoration: BoxDecoration(
+                color: preview.canvas,
+                borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+                border: Border.all(color: preview.hairline),
+              ),
+              alignment: Alignment.center,
+              child: Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: preview.accent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+            const SizedBox(height: AppMetrics.tightGap),
+            Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SwatchRow extends StatelessWidget {
+  const _SwatchRow({required this.color, required this.onPick});
+
+  final Color color;
+  final ValueChanged<Color> onPick;
+
+  static const _swatches = <Color>[
+    Color(0xFF3D5A4C),
+    Color(0xFF8A4B2F),
+    Color(0xFF2F4F6F),
+    Color(0xFF6B3F5B),
+    Color(0xFFF4F0E6),
+    Color(0xFFEFE2C8),
+    Color(0xFFE7EEF2),
+    Color(0xFF1B1E1A),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        for (final swatch in _swatches)
+          Expanded(
+            child: GestureDetector(
+              onTap: () => onPick(swatch),
+              child: SizedBox(
+                height: AppMetrics.control,
+                child: Center(
+                  child: AnimatedContainer(
+                    duration: AppMetrics.fast,
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: swatch,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: swatch == color
+                            ? theme.colorScheme.primary
+                            : theme.dividerColor,
+                        width: swatch == color ? 2.4 : 1,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
