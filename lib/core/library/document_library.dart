@@ -100,6 +100,7 @@ class DocumentLibrary {
       byteLength: data.length,
       importedAt: now,
       lastOpenedAt: now,
+      originalTitle: _titleFromName(originalName),
     );
     await _saveDocuments([document, ...documents()]);
     await ensureThumbnail(document);
@@ -115,9 +116,43 @@ class DocumentLibrary {
   }
 
   Future<LibraryDocument> touch(LibraryDocument document) async {
-    final updated = document.copyWith(lastOpenedAt: DateTime.now());
+    final updated = (byId(document.id) ?? document).copyWith(
+      lastOpenedAt: DateTime.now(),
+    );
     await _replace(updated);
     return updated;
+  }
+
+  Future<LibraryDocument> rename(String id, String title) async {
+    final document = byId(id);
+    if (document == null) {
+      throw StateError('The PDF is no longer in the library.');
+    }
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) throw ArgumentError('The title cannot be empty.');
+    final updated = document.copyWith(
+      title: trimmed,
+      originalTitle: document.originalTitle ?? document.title,
+    );
+    await _replace(updated);
+    return updated;
+  }
+
+  Future<void> setBookmarks(String id, List<int> bookmarks) async {
+    final document = byId(id);
+    if (document == null) {
+      throw StateError('The PDF is no longer in the library.');
+    }
+    final pages = bookmarks.where((page) => page > 0).toSet().toList()..sort();
+    await _replace(document.copyWith(bookmarks: pages));
+  }
+
+  Future<void> setRotation(String id, int rotation) async {
+    final document = byId(id);
+    if (document == null) {
+      throw StateError('The PDF is no longer in the library.');
+    }
+    await _replace(document.copyWith(rotation: rotation % 4));
   }
 
   Future<void> remove(String id) async {
@@ -171,7 +206,8 @@ class DocumentLibrary {
   LibraryDocument? _findDuplicate(String originalName, int byteLength) {
     final title = _titleFromName(originalName);
     for (final document in documents()) {
-      if (document.title == title && document.byteLength == byteLength) {
+      if ((document.originalTitle ?? document.title) == title &&
+          document.byteLength == byteLength) {
         return document;
       }
     }

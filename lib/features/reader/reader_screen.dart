@@ -40,6 +40,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   bool _controlsLocked = false;
   bool _unlockButtonVisible = false;
   bool _isExiting = false;
+  bool _rotationChanging = false;
+  Future<void>? _rotationFuture;
+  int _rotation = 0;
+  List<int> _bookmarks = const [];
+  String _searchQuery = '';
+  int _passwordPrompts = 0;
   Timer? _saveDebounce;
   Timer? _unlockButtonTimer;
   Future<void> _pendingSave = Future.value();
@@ -106,6 +112,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _document = document;
       _filePath = path;
       _savedProgress = library.progressFor(document.id);
+      _rotation = document.rotation;
+      _bookmarks = List.of(document.bookmarks);
     });
     unawaited(
       _finishDocumentOpen(library, document).catchError((
@@ -160,22 +168,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (!_controller.isReady || _document == null || _restoring) {
       return _pendingSave;
     }
-    final visible = _controller.visibleRect;
-    final cover = _controller.coverScale;
-    final pageNumber = (_controller.pageNumber ?? 1).clamp(
-      1,
-      _controller.pageCount,
-    );
-    final pageRect = _controller.layout.pageLayouts[pageNumber - 1];
-    final progress = ReadingProgress(
-      page: pageNumber,
-      zoom: _controller.currentZoom,
-      zoomRatio: cover > 0 ? _controller.currentZoom / cover : 1,
-      offsetX: visible.left,
-      offsetY: visible.top,
-      pageOffsetX: (visible.left - pageRect.left) / pageRect.width,
-      pageOffsetY: (visible.top - pageRect.top) / pageRect.height,
-    );
+    final progress = _currentProgress();
     final library = ref.read(documentLibraryProvider);
     final documentId = _document!.id;
     final pageCount = _controller.pageCount;
@@ -184,6 +177,95 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     );
     _pendingSave = save.catchError(_reportBackgroundError);
     return save;
+  }
+
+  ReadingProgress _currentProgress() {
+    final visible = _controller.visibleRect;
+    final cover = _controller.coverScale;
+    final pageNumber = (_controller.pageNumber ?? 1).clamp(
+      1,
+      _controller.pageCount,
+    );
+    final pageRect = _controller.layout.pageLayouts[pageNumber - 1];
+    return ReadingProgress(
+      page: pageNumber,
+      zoom: _controller.currentZoom,
+      zoomRatio: cover > 0 ? _controller.currentZoom / cover : 1,
+      offsetX: visible.left,
+      offsetY: visible.top,
+      pageOffsetX: (visible.left - pageRect.left) / pageRect.width,
+      pageOffsetY: (visible.top - pageRect.top) / pageRect.height,
+    );
+  }
+
+  Future<void> _rotate() async {
+    if (!_ready ||
+        !_controller.isReady ||
+        _rotationChanging ||
+        _document == null) {
+      return;
+    }
+    setState(() => _rotationChanging = true);
+    final document = _controller.document;
+    final progress = _currentProgress();
+    final previousRotation = _rotation;
+    var changed = false;
+    _restoring = true;
+    try {
+      await _preparePageRotation(document);
+      if (!mounted || _isExiting) return;
+      document.pages = [
+        for (final page in document.pages)
+          page.rotatedBy(PdfPageRotation.clockwise90),
+      ];
+      changed = true;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || _isExiting) return;
+      await _restoreProgress(_controller, progress);
+      final next = (previousRotation + 1) % 4;
+      await ref.read(documentLibraryProvider).setRotation(_document!.id, next);
+      if (mounted) setState(() => _rotation = next);
+    } catch (error, stackTrace) {
+      if (changed) {
+        document.pages = [
+          for (final page in document.pages)
+            page.rotatedBy(PdfPageRotation.values[3]),
+        ];
+      }
+      _reportBackgroundError(error, stackTrace);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not rotate this PDF.')),
+        );
+      }
+    } finally {
+      _restoring = false;
+      if (mounted) {
+        setState(() => _rotationChanging = false);
+        _scheduleSave();
+      }
+    }
+  }
+
+  Future<void> _preparePageRotation(PdfDocument document) async {
+    await document.loadPagesProgressively();
+    await document.loadPageMetadata(
+      pageNumbers: [
+        for (var page = 1; page <= document.pages.length; page++) page,
+      ],
+    );
+  }
+
+  Future<void> _toggleBookmark(int page) async {
+    final pages = List<int>.of(_bookmarks);
+    if (pages.contains(page)) {
+      pages.remove(page);
+    } else {
+      pages.add(page);
+      pages.sort();
+    }
+    await ref.read(documentLibraryProvider).setBookmarks(_document!.id, pages);
+    if (mounted) setState(() => _bookmarks = pages);
   }
 
   Future<void> _restoreProgress(
@@ -331,7 +413,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               _filePath!,
               controller: _controller,
               initialPageNumber: _savedProgress?.page ?? 1,
-              passwordProvider: () => showPdfPasswordDialog(context),
+              passwordProvider: () => showPdfPasswordDialog(
+                context,
+                incorrectPassword: _passwordPrompts++ > 0,
+              ),
               params: PdfViewerParams(
                 backgroundColor: tokens.canvas,
                 pageDropShadow: BoxShadow(
@@ -368,11 +453,31 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                           _reportBackgroundError(error, stackTrace);
                         }),
                   );
+                  var rotationApplied = _rotation == 0;
                   try {
+                    if (_rotation != 0) {
+                      await _preparePageRotation(document);
+                      if (!mounted) return;
+                      document.pages = [
+                        for (final page in document.pages)
+                          page.rotatedBy(PdfPageRotation.values[_rotation]),
+                      ];
+                      rotationApplied = true;
+                    }
                     await WidgetsBinding.instance.endOfFrame;
                     final saved = _savedProgress;
                     if (saved != null) {
                       await _restoreProgress(controller, saved);
+                    }
+                  } catch (error, stackTrace) {
+                    _reportBackgroundError(error, stackTrace);
+                    if (mounted && context.mounted) {
+                      if (!rotationApplied) setState(() => _rotation = 0);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Could not restore this PDF view.'),
+                        ),
+                      );
                     }
                   } finally {
                     _restoring = false;
@@ -400,9 +505,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   return false;
                 },
                 errorBannerBuilder: (context, error, stackTrace, documentRef) {
+                  final message = error is PdfPasswordException
+                      ? 'This PDF needs its password to open. Go back and try again.'
+                      : 'This PDF could not be opened. It may be damaged or in an unsupported format. Try importing it again.';
                   return _ReaderMessage(
                     title: _document?.title ?? 'PDF',
-                    message: 'This PDF could not be opened.',
+                    message: message,
                     actionLabel: 'Back',
                     onAction: () => Navigator.pop(context),
                   );
@@ -417,7 +525,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   ? '${_controller.pageNumber ?? 1} / $_pageCount'
                   : '',
               selectionEnabled: _selectionEnabled,
+              searcher: _searcher,
+              hasBookmark: _bookmarks.contains(
+                _controller.isReady ? _controller.pageNumber : null,
+              ),
+              rotationChanging: _rotationChanging || !_ready,
+              rotation: _rotation,
               onBack: () async {
+                final rotation = _rotationFuture;
+                if (rotation != null) await rotation;
+                if (!context.mounted) return;
                 _isExiting = true;
                 _saveDebounce?.cancel();
                 await _persistProgress();
@@ -425,8 +542,29 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 await ref.read(libraryProvider.notifier).refresh();
                 if (context.mounted) Navigator.pop(context);
               },
-              onSearch: () =>
-                  showSearchSheet(context: context, searcher: _searcher),
+              onSearch: () => showSearchSheet(
+                context: context,
+                searcher: _searcher,
+                query: _searchQuery,
+                onSearch: (query) => _searchQuery = query,
+              ),
+              onClearSearch: () {
+                _searchQuery = '';
+                _searcher.resetTextSearch();
+              },
+              onBookmarks: () {
+                if (!_ready || !_controller.isReady) return;
+                showBookmarksSheet(
+                  context: context,
+                  currentPage: _controller.pageNumber ?? 1,
+                  bookmarks: _bookmarks,
+                  onToggle: _toggleBookmark,
+                  onOpen: (page) => _controller.goToPage(
+                    pageNumber: page.clamp(1, _controller.pageCount),
+                  ),
+                );
+              },
+              onRotate: () => _rotationFuture = _rotate(),
               onLockControls: _lockControls,
               onViewOptions: () => showReaderViewOptionsSheet(context: context),
               onOutline: () => showOutlineSheet(
@@ -510,8 +648,15 @@ class _ReaderChrome extends StatelessWidget {
     required this.controlsLocked,
     required this.pageLabel,
     required this.selectionEnabled,
+    required this.searcher,
+    required this.hasBookmark,
+    required this.rotationChanging,
+    required this.rotation,
     required this.onBack,
     required this.onSearch,
+    required this.onClearSearch,
+    required this.onBookmarks,
+    required this.onRotate,
     required this.onLockControls,
     required this.onViewOptions,
     required this.onOutline,
@@ -525,8 +670,15 @@ class _ReaderChrome extends StatelessWidget {
   final bool controlsLocked;
   final String pageLabel;
   final bool selectionEnabled;
+  final PdfTextSearcher searcher;
+  final bool hasBookmark;
+  final bool rotationChanging;
+  final int rotation;
   final VoidCallback onBack;
   final VoidCallback onSearch;
+  final VoidCallback onClearSearch;
+  final VoidCallback onBookmarks;
+  final VoidCallback onRotate;
   final VoidCallback onLockControls;
   final VoidCallback onViewOptions;
   final VoidCallback onOutline;
@@ -605,6 +757,48 @@ class _ReaderChrome extends StatelessWidget {
               ),
             ),
             const Spacer(),
+            ListenableBuilder(
+              listenable: searcher,
+              builder: (context, _) {
+                if (searcher.matches.isEmpty) return const SizedBox.shrink();
+                final index = searcher.currentIndex;
+                final total = searcher.matches.length;
+                return Material(
+                  color: barColor,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Match ${index == null ? '-' : index + 1} of $total${searcher.isSearchComplete ? '' : '+'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Previous search match',
+                        onPressed: index == 0
+                            ? null
+                            : () => searcher.goToPrevMatch(),
+                        icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                      ),
+                      IconButton(
+                        tooltip: 'Next search match',
+                        onPressed: index == total - 1
+                            ? null
+                            : () => searcher.goToNextMatch(),
+                        icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                      ),
+                      IconButton(
+                        tooltip: 'Close search',
+                        onPressed: onClearSearch,
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
             Material(
               color: barColor,
               child: DecoratedBox(
@@ -621,11 +815,51 @@ class _ReaderChrome extends StatelessWidget {
                       ),
                       child: Row(
                         children: [
-                          TextButton(
-                            onPressed: onJump,
-                            child: Text(pageLabel.isEmpty ? 'Page' : pageLabel),
+                          Flexible(
+                            child: TextButton(
+                              onPressed: onJump,
+                              child: Text(
+                                pageLabel.isEmpty ? 'Page' : pageLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                           ),
                           const Spacer(),
+                          Semantics(
+                            selected: hasBookmark,
+                            child: QuietIconButton(
+                              icon: hasBookmark
+                                  ? Icons.bookmark_rounded
+                                  : Icons.bookmark_outline_rounded,
+                              tooltip: 'Bookmarks',
+                              selected: hasBookmark,
+                              onPressed: onBookmarks,
+                            ),
+                          ),
+                          if (rotationChanging)
+                            const Tooltip(
+                              message: 'Preparing PDF',
+                              child: SizedBox(
+                                width: AppMetrics.control,
+                                height: AppMetrics.control,
+                                child: Center(
+                                  child: SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            QuietIconButton(
+                              icon: Icons.rotate_right_rounded,
+                              tooltip: 'Rotate PDF (${rotation * 90} degrees)',
+                              onPressed: onRotate,
+                            ),
                           QuietIconButton(
                             icon: Icons.tune_rounded,
                             tooltip: 'View options',

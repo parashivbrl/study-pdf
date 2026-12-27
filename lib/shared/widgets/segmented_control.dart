@@ -64,18 +64,22 @@ class _Segment extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(AppMetrics.radiusSm - 2),
         onTap: onTap,
-        child: SizedBox(
-          height: 36,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 36),
           child: Center(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: selected
-                    ? theme.colorScheme.onSurface
-                    : theme.colorScheme.onSurface.withValues(alpha: 0.62),
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Text(
+                label,
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: selected
+                      ? theme.colorScheme.onSurface
+                      : theme.colorScheme.onSurface.withValues(alpha: 0.62),
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
               ),
             ),
           ),

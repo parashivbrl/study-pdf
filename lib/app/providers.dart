@@ -77,4 +77,9 @@ class LibraryNotifier extends Notifier<List<LibraryDocument>> {
     await ref.read(documentLibraryProvider).remove(id);
     await refresh();
   }
+
+  Future<void> rename(String id, String title) async {
+    await ref.read(documentLibraryProvider).rename(id, title);
+    await refresh();
+  }
 }

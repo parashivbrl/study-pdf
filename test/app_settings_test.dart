@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:study_pdf/core/models/app_settings.dart';
 import 'package:study_pdf/core/models/reading_progress.dart';
+import 'package:study_pdf/core/models/library_document.dart';
 
 void main() {
   test('settings round-trip through json', () {
@@ -11,6 +12,7 @@ void main() {
       pageFitMode: PageFitMode.page,
       readerPanMode: ReaderPanMode.vertical,
       homeLayout: HomeLayout.grid,
+      librarySort: LibrarySort.name,
       keepScreenOn: false,
       textSelectionEnabled: true,
     );
@@ -22,6 +24,7 @@ void main() {
     expect(restored.pageFitMode, PageFitMode.page);
     expect(restored.readerPanMode, ReaderPanMode.vertical);
     expect(restored.homeLayout, HomeLayout.grid);
+    expect(restored.librarySort, LibrarySort.name);
     expect(restored.keepScreenOn, isFalse);
     expect(restored.textSelectionEnabled, isTrue);
   });
@@ -64,5 +67,31 @@ void main() {
     expect(restored.zoomRatio, 0);
     expect(restored.pageOffsetX, isNull);
     expect(restored.pageOffsetY, isNull);
+  });
+
+  test('document bookmarks and rotation survive serialization', () {
+    final document = LibraryDocument(
+      id: 'one',
+      title: 'Renamed',
+      originalTitle: 'Original',
+      fileName: 'one.pdf',
+      byteLength: 10,
+      importedAt: DateTime(2026),
+      lastOpenedAt: DateTime(2026),
+      bookmarks: const [2, 5],
+      rotation: 3,
+    );
+    final restored = LibraryDocument.fromJson(document.toJson());
+    expect(restored.bookmarks, [2, 5]);
+    expect(restored.rotation, 3);
+    expect(restored.originalTitle, 'Original');
+    final legacy = Map<String, dynamic>.from(document.toJson())
+      ..remove('originalTitle')
+      ..remove('rotation')
+      ..remove('bookmarks');
+    final migrated = LibraryDocument.fromJson(legacy);
+    expect(migrated.originalTitle, 'Renamed');
+    expect(migrated.rotation, 0);
+    expect(migrated.bookmarks, isEmpty);
   });
 }

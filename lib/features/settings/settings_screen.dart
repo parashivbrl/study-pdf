@@ -86,6 +86,7 @@ class SettingsScreen extends ConsumerWidget {
                           SettingsRow(
                             label: 'Accent',
                             child: _SwatchRow(
+                              label: 'Accent',
                               color: Color(settings.customAccent),
                               onPick: (color) => notifier.patch(
                                 (current) => current.copyWith(
@@ -97,6 +98,7 @@ class SettingsScreen extends ConsumerWidget {
                           SettingsRow(
                             label: 'Canvas',
                             child: _SwatchRow(
+                              label: 'Canvas',
                               color: Color(settings.customCanvas),
                               onPick: (color) => notifier.patch(
                                 (current) => current.copyWith(
@@ -325,20 +327,25 @@ class _ThemeChip extends StatelessWidget {
 }
 
 class _SwatchRow extends StatelessWidget {
-  const _SwatchRow({required this.color, required this.onPick});
+  const _SwatchRow({
+    required this.label,
+    required this.color,
+    required this.onPick,
+  });
 
+  final String label;
   final Color color;
   final ValueChanged<Color> onPick;
 
-  static const _swatches = <Color>[
-    Color(0xFF3D5A4C),
-    Color(0xFF8A4B2F),
-    Color(0xFF2F4F6F),
-    Color(0xFF6B3F5B),
-    Color(0xFFF4F0E6),
-    Color(0xFFEFE2C8),
-    Color(0xFFE7EEF2),
-    Color(0xFF1B1E1A),
+  static const _swatches = <(Color, String)>[
+    (Color(0xFF3D5A4C), 'Forest green'),
+    (Color(0xFF8A4B2F), 'Rust'),
+    (Color(0xFF2F4F6F), 'Blue'),
+    (Color(0xFF6B3F5B), 'Plum'),
+    (Color(0xFFF4F0E6), 'Cream'),
+    (Color(0xFFEFE2C8), 'Sand'),
+    (Color(0xFFE7EEF2), 'Pale blue'),
+    (Color(0xFF1B1E1A), 'Charcoal'),
   ];
 
   @override
@@ -346,25 +353,30 @@ class _SwatchRow extends StatelessWidget {
     final theme = Theme.of(context);
     return Row(
       children: [
-        for (final swatch in _swatches)
+        for (final (swatch, name) in _swatches)
           Expanded(
-            child: GestureDetector(
-              onTap: () => onPick(swatch),
-              child: SizedBox(
-                height: AppMetrics.control,
-                child: Center(
-                  child: AnimatedContainer(
-                    duration: AppMetrics.fast,
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: swatch,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: swatch == color
-                            ? theme.colorScheme.primary
-                            : theme.dividerColor,
-                        width: swatch == color ? 2.4 : 1,
+            child: Semantics(
+              label: '$label: $name',
+              selected: swatch == color,
+              button: true,
+              child: GestureDetector(
+                onTap: () => onPick(swatch),
+                child: SizedBox(
+                  height: AppMetrics.control,
+                  child: Center(
+                    child: AnimatedContainer(
+                      duration: AppMetrics.fast,
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: swatch,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: swatch == color
+                              ? theme.colorScheme.primary
+                              : theme.dividerColor,
+                          width: swatch == color ? 2.4 : 1,
+                        ),
                       ),
                     ),
                   ),

@@ -8,6 +8,9 @@ class LibraryDocument {
     required this.lastOpenedAt,
     this.pageCount = 0,
     this.lastPage = 1,
+    this.originalTitle,
+    this.bookmarks = const [],
+    this.rotation = 0,
   });
 
   final String id;
@@ -18,6 +21,9 @@ class LibraryDocument {
   final DateTime lastOpenedAt;
   final int pageCount;
   final int lastPage;
+  final String? originalTitle;
+  final List<int> bookmarks;
+  final int rotation;
 
   double get progress {
     if (pageCount <= 0) return 0;
@@ -29,6 +35,9 @@ class LibraryDocument {
     DateTime? lastOpenedAt,
     int? pageCount,
     int? lastPage,
+    String? originalTitle,
+    List<int>? bookmarks,
+    int? rotation,
   }) {
     return LibraryDocument(
       id: id,
@@ -39,6 +48,9 @@ class LibraryDocument {
       lastOpenedAt: lastOpenedAt ?? this.lastOpenedAt,
       pageCount: pageCount ?? this.pageCount,
       lastPage: lastPage ?? this.lastPage,
+      originalTitle: originalTitle ?? this.originalTitle,
+      bookmarks: bookmarks ?? this.bookmarks,
+      rotation: rotation ?? this.rotation,
     );
   }
 
@@ -51,6 +63,9 @@ class LibraryDocument {
     'lastOpenedAt': lastOpenedAt.toIso8601String(),
     'pageCount': pageCount,
     'lastPage': lastPage,
+    'originalTitle': originalTitle ?? title,
+    'bookmarks': bookmarks,
+    'rotation': rotation,
   };
 
   factory LibraryDocument.fromJson(Map<String, dynamic> json) {
@@ -63,6 +78,16 @@ class LibraryDocument {
       lastOpenedAt: DateTime.parse(json['lastOpenedAt'] as String),
       pageCount: json['pageCount'] as int? ?? 0,
       lastPage: json['lastPage'] as int? ?? 1,
+      originalTitle:
+          json['originalTitle'] as String? ?? json['title'] as String,
+      bookmarks:
+          (json['bookmarks'] as List<dynamic>? ?? const [])
+              .whereType<int>()
+              .where((page) => page > 0)
+              .toSet()
+              .toList()
+            ..sort(),
+      rotation: (json['rotation'] as int? ?? 0) % 4,
     );
   }
 }

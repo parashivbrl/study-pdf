@@ -265,12 +265,131 @@ Future<void> showThumbnailsSheet({
 Future<void> showSearchSheet({
   required BuildContext context,
   required PdfTextSearcher searcher,
+  required String query,
+  required ValueChanged<String> onSearch,
 }) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    builder: (context) => _SearchSheet(searcher: searcher),
+    builder: (context) =>
+        _SearchSheet(searcher: searcher, query: query, onSearch: onSearch),
   );
+}
+
+Future<void> showBookmarksSheet({
+  required BuildContext context,
+  required int currentPage,
+  required List<int> bookmarks,
+  required Future<void> Function(int page) onToggle,
+  required ValueChanged<int> onOpen,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (context) => _BookmarksSheet(
+      currentPage: currentPage,
+      bookmarks: bookmarks,
+      onToggle: onToggle,
+      onOpen: onOpen,
+    ),
+  );
+}
+
+class _BookmarksSheet extends StatefulWidget {
+  const _BookmarksSheet({
+    required this.currentPage,
+    required this.bookmarks,
+    required this.onToggle,
+    required this.onOpen,
+  });
+
+  final int currentPage;
+  final List<int> bookmarks;
+  final Future<void> Function(int page) onToggle;
+  final ValueChanged<int> onOpen;
+
+  @override
+  State<_BookmarksSheet> createState() => _BookmarksSheetState();
+}
+
+class _BookmarksSheetState extends State<_BookmarksSheet> {
+  late final List<int> _bookmarks = List.of(widget.bookmarks);
+  bool _saving = false;
+
+  Future<void> _toggle(int page) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await widget.onToggle(page);
+      if (!mounted) return;
+      setState(() {
+        if (_bookmarks.contains(page)) {
+          _bookmarks.remove(page);
+        } else {
+          _bookmarks.add(page);
+          _bookmarks.sort();
+        }
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update bookmarks: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final saved = _bookmarks.contains(widget.currentPage);
+    return _SheetScaffold(
+      title: 'Bookmarks',
+      heightFactor: 0.6,
+      child: Column(
+        children: [
+          ListTile(
+            leading: Icon(
+              saved
+                  ? Icons.bookmark_remove_outlined
+                  : Icons.bookmark_add_outlined,
+            ),
+            title: Text(
+              saved
+                  ? 'Remove bookmark for this page'
+                  : 'Bookmark page ${widget.currentPage}',
+            ),
+            enabled: !_saving,
+            onTap: () => _toggle(widget.currentPage),
+          ),
+          Expanded(
+            child: _bookmarks.isEmpty
+                ? const _SheetEmpty(message: 'No bookmarks yet')
+                : ListView.builder(
+                    itemCount: _bookmarks.length,
+                    itemBuilder: (context, index) {
+                      final page = _bookmarks[index];
+                      return ListTile(
+                        leading: const Icon(Icons.bookmark_outline_rounded),
+                        title: Text('Page $page'),
+                        trailing: IconButton(
+                          tooltip: 'Remove bookmark for page $page',
+                          onPressed: _saving ? null : () => _toggle(page),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                        onTap: () {
+                          Navigator.pop(context);
+                          widget.onOpen(page);
+                        },
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 Future<int?> showJumpToPageDialog({
@@ -362,33 +481,60 @@ class _JumpToPageDialogState extends State<_JumpToPageDialog> {
   }
 }
 
-Future<String?> showPdfPasswordDialog(BuildContext context) {
-  final controller = TextEditingController();
+Future<String?> showPdfPasswordDialog(
+  BuildContext context, {
+  bool incorrectPassword = false,
+}) {
   return showDialog<String>(
     context: context,
     barrierDismissible: false,
-    builder: (context) {
-      return AlertDialog(
-        title: const Text('Password required'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          obscureText: true,
-          decoration: const InputDecoration(hintText: 'PDF password'),
-          onSubmitted: (value) => Navigator.pop(context, value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text),
-            child: const Text('Open'),
-          ),
-        ],
-      );
-    },
+    builder: (context) => _PasswordDialog(incorrectPassword: incorrectPassword),
+  );
+}
+
+class _PasswordDialog extends StatefulWidget {
+  const _PasswordDialog({required this.incorrectPassword});
+
+  final bool incorrectPassword;
+
+  @override
+  State<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<_PasswordDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Password required'),
+    content: TextField(
+      controller: _controller,
+      autofocus: true,
+      obscureText: true,
+      decoration: InputDecoration(
+        labelText: 'PDF password',
+        errorText: widget.incorrectPassword
+            ? 'Incorrect password. Try again.'
+            : null,
+      ),
+      onSubmitted: (value) => Navigator.pop(context, value),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(context, _controller.text),
+        child: const Text('Open'),
+      ),
+    ],
   );
 }
 
@@ -445,9 +591,15 @@ class _SheetEmpty extends StatelessWidget {
 }
 
 class _SearchSheet extends StatefulWidget {
-  const _SearchSheet({required this.searcher});
+  const _SearchSheet({
+    required this.searcher,
+    required this.query,
+    required this.onSearch,
+  });
 
   final PdfTextSearcher searcher;
+  final String query;
+  final ValueChanged<String> onSearch;
 
   @override
   State<_SearchSheet> createState() => _SearchSheetState();
@@ -459,7 +611,7 @@ class _SearchSheetState extends State<_SearchSheet> {
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController();
+    _controller = TextEditingController(text: widget.query);
     widget.searcher.addListener(_onSearch);
   }
 
@@ -501,17 +653,21 @@ class _SearchSheetState extends State<_SearchSheet> {
                   prefixIcon: Icon(Icons.search_rounded),
                 ),
                 onSubmitted: (value) {
-                  if (value.trim().isEmpty) {
+                  final query = value.trim();
+                  widget.onSearch(query);
+                  if (query.isEmpty) {
                     searcher.resetTextSearch();
                   } else {
-                    searcher.startTextSearch(value.trim());
+                    searcher.startTextSearch(query);
                   }
                 },
               ),
               const SizedBox(height: AppMetrics.groupGap),
               if (searcher.isSearching)
                 const LinearProgressIndicator(minHeight: 2)
-              else if (_controller.text.trim().isNotEmpty && matches.isEmpty)
+              else if (searcher.searchError != null)
+                const Text('Search could not be completed. Try again.')
+              else if (searcher.pattern != null && matches.isEmpty)
                 const Padding(
                   padding: EdgeInsets.only(top: AppMetrics.pageBottom),
                   child: _SheetEmpty(

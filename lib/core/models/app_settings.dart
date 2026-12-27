@@ -10,6 +10,8 @@ enum ReaderPanMode { free, aligned, vertical, horizontal }
 
 enum HomeLayout { list, grid }
 
+enum LibrarySort { recent, name, imported }
+
 class AppSettings {
   const AppSettings({
     this.appearanceMode = AppearanceMode.system,
@@ -18,6 +20,7 @@ class AppSettings {
     this.pageFitMode = PageFitMode.width,
     this.readerPanMode = ReaderPanMode.free,
     this.homeLayout = HomeLayout.list,
+    this.librarySort = LibrarySort.recent,
     this.keepScreenOn = true,
     this.textSelectionEnabled = false,
     this.customAccent = 0xFF3D5A4C,
@@ -31,6 +34,7 @@ class AppSettings {
   final PageFitMode pageFitMode;
   final ReaderPanMode readerPanMode;
   final HomeLayout homeLayout;
+  final LibrarySort librarySort;
   final bool keepScreenOn;
   final bool textSelectionEnabled;
   final int customAccent;
@@ -44,6 +48,7 @@ class AppSettings {
     PageFitMode? pageFitMode,
     ReaderPanMode? readerPanMode,
     HomeLayout? homeLayout,
+    LibrarySort? librarySort,
     bool? keepScreenOn,
     bool? textSelectionEnabled,
     int? customAccent,
@@ -57,6 +62,7 @@ class AppSettings {
       pageFitMode: pageFitMode ?? this.pageFitMode,
       readerPanMode: readerPanMode ?? this.readerPanMode,
       homeLayout: homeLayout ?? this.homeLayout,
+      librarySort: librarySort ?? this.librarySort,
       keepScreenOn: keepScreenOn ?? this.keepScreenOn,
       textSelectionEnabled: textSelectionEnabled ?? this.textSelectionEnabled,
       customAccent: customAccent ?? this.customAccent,
@@ -73,6 +79,7 @@ class AppSettings {
     'pageFitMode': pageFitMode.name,
     'readerPanMode': readerPanMode.name,
     'homeLayout': homeLayout.name,
+    'librarySort': librarySort.name,
     'keepScreenOn': keepScreenOn,
     'textSelectionEnabled': textSelectionEnabled,
     'customAccent': customAccent,
@@ -111,6 +118,11 @@ class AppSettings {
         HomeLayout.values,
         json['homeLayout'] as String?,
         HomeLayout.list,
+      ),
+      librarySort: _enumByName(
+        LibrarySort.values,
+        json['librarySort'] as String?,
+        LibrarySort.recent,
       ),
       keepScreenOn: json['keepScreenOn'] as bool? ?? true,
       textSelectionEnabled: json['textSelectionEnabled'] as bool? ?? false,

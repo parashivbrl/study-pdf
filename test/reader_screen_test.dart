@@ -20,16 +20,7 @@ class _TestLibrary extends DocumentLibrary {
   final LibraryDocument document;
 
   @override
-  LibraryDocument? byId(String id) => id == document.id ? document : null;
-
-  @override
-  List<LibraryDocument> documents() => [document];
-
-  @override
   Future<String> pathFor(LibraryDocument document) async => file.path;
-
-  @override
-  Future<LibraryDocument> touch(LibraryDocument document) async => document;
 
   @override
   Future<void> ensureThumbnail(LibraryDocument document) async {}
@@ -75,6 +66,8 @@ void main() {
     );
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
+    await JsonStore(prefs)
+        .writeMapList('library.documents', [document.toJson()]);
     final library = _TestLibrary(JsonStore(prefs), file, document);
 
     await tester.pumpWidget(
@@ -173,6 +166,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(controller.pageNumber, 3);
 
+    await tester.tap(find.byTooltip('Bookmarks'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bookmark page 3'));
+    await tester.pumpAndSettle();
+    expect(library.byId('test')?.bookmarks, [3]);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
     await controller.setZoom(
       controller.visibleRect.center,
       controller.coverScale * 1.5,
@@ -206,6 +207,17 @@ void main() {
     await tester.tapAt(const Offset(195, 400));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byTooltip('Turn text selection off'), findsOneWidget);
+    await tester.tap(find.byTooltip('Bookmarks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Page 3'), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove bookmark for page 3'));
+    await tester.pumpAndSettle();
+    expect(library.byId('test')?.bookmarks, isEmpty);
+    await tester.tap(find.text('Bookmark page 3'));
+    await tester.pumpAndSettle();
+    expect(library.byId('test')?.bookmarks, [3]);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Turn text selection off'));
     await tester.pump(const Duration(milliseconds: 200));
@@ -260,6 +272,196 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(controller.pageNumber, 2);
 
+    await tester.tap(find.byTooltip('Rotate PDF (0 degrees)'));
+    for (var i = 0; i < 100 && library.byId('test')?.rotation != 1; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(library.byId('test')?.rotation, 1);
+    expect(
+      controller.document.pages.first.rotation,
+      PdfPageRotation.clockwise90,
+    );
+    await tester.tap(find.byTooltip('Back').first);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PdfViewer), findsNothing);
+    await tester.tap(find.text('Open reader'));
+    controller = await waitForViewer();
+    for (
+      var i = 0;
+      i < 100 &&
+          controller.document.pages.first.rotation !=
+              PdfPageRotation.clockwise90;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(
+      controller.document.pages.first.rotation,
+      PdfPageRotation.clockwise90,
+    );
+    expect(library.byId('test')?.bookmarks, [3]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('search matches can be navigated from the reader', (
+    tester,
+  ) async {
+    pdfrxInitialize();
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const channel =
+        'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle';
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler(
+          channel,
+          (_) async => const StandardMessageCodec().encodeMessage([null]),
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMessageHandler(channel, null),
+    );
+    final file = File(
+      'test${Platform.pathSeparator}fixtures'
+      '${Platform.pathSeparator}reader_search_fixture.pdf',
+    );
+    final now = DateTime(2026);
+    final document = LibraryDocument(
+      id: 'search',
+      title: 'Search PDF',
+      fileName: 'search.pdf',
+      byteLength: file.lengthSync(),
+      importedAt: now,
+      lastOpenedAt: now,
+    );
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await JsonStore(prefs)
+        .writeMapList('library.documents', [document.toJson()]);
+    final library = _TestLibrary(JsonStore(prefs), file, document);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          documentLibraryProvider.overrideWithValue(library),
+        ],
+        child: const MaterialApp(home: ReaderScreen(documentId: 'search')),
+      ),
+    );
+    for (var i = 0; i < 100; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      final viewer = find.byType(PdfViewer);
+      if (viewer.evaluate().isNotEmpty &&
+          tester.widget<PdfViewer>(viewer).controller!.isReady) {
+        break;
+      }
+    }
+    final controller = tester
+        .widget<PdfViewer>(find.byType(PdfViewer))
+        .controller!;
+    expect(controller.isReady, isTrue);
+    await tester.tapAt(const Offset(195, 400));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Common');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    for (var i = 0; i < 100 && find.text('Page 3').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Page 3'), findsOneWidget);
+    await tester.tap(find.text('Page 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Match 1 of 3'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next search match'));
+    for (
+      var i = 0;
+      i < 100 && find.text('Match 2 of 3').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Match 2 of 3'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next search match'));
+    for (var i = 0; i < 100 && controller.pageNumber != 2; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Match 3 of 3'), findsOneWidget);
+    expect(
+      controller.visibleRect.bottom,
+      greaterThan(controller.layout.pageLayouts[2].top),
+    );
+    await tester.tap(find.byTooltip('Previous search match'));
+    await tester.pumpAndSettle();
+    expect(find.text('Match 2 of 3'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close search'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Next search match'), findsNothing);
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    tester.view.resetViewInsets();
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byTooltip('Bookmarks').hitTestable(), findsOneWidget);
+    expect(
+      find.byTooltip('Rotate PDF (0 degrees)').hitTestable(),
+      findsOneWidget,
+    );
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await tester.tap(find.byTooltip('Rotate PDF (0 degrees)'));
+    for (var i = 0; i < 100 && library.byId('search')?.rotation != 1; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(library.byId('search')?.rotation, 1);
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Common');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    for (
+      var i = 0;
+      i < 100 && find.text('Match 1 of 3').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Match 1 of 3'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
   });

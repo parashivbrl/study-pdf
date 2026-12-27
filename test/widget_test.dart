@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,7 +10,27 @@ import 'package:study_pdf/app/providers.dart';
 import 'package:study_pdf/app/theme/app_theme.dart';
 import 'package:study_pdf/app/theme/theme_tokens.dart';
 import 'package:study_pdf/core/models/app_settings.dart';
+import 'package:study_pdf/core/library/document_library.dart';
+import 'package:study_pdf/core/models/library_document.dart';
+import 'package:study_pdf/core/storage/json_store.dart';
 import 'package:study_pdf/features/reader/reader_sheets.dart';
+
+class _WidgetLibrary extends DocumentLibrary {
+  _WidgetLibrary(super.store);
+
+  @override
+  Future<void> ensureThumbnail(LibraryDocument document) async {}
+
+  @override
+  Future<String> thumbnailPathFor(LibraryDocument document) async =>
+      'missing-test-thumbnail.png';
+
+  @override
+  Future<String> pathFor(LibraryDocument document) async => File(
+    'test${Platform.pathSeparator}fixtures'
+    '${Platform.pathSeparator}reader_fixture.pdf',
+  ).absolute.path;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -26,6 +49,156 @@ void main() {
 
     expect(find.text('Study PDF'), findsOneWidget);
     expect(find.text('Open PDF'), findsOneWidget);
+  });
+
+  testWidgets('library search, sort and rename work together', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final store = JsonStore(prefs);
+    final documents = [
+      LibraryDocument(
+        id: 'b',
+        title: 'Biology',
+        fileName: 'b.pdf',
+        byteLength: 10,
+        importedAt: DateTime(2026, 1, 1),
+        lastOpenedAt: DateTime(2026, 1, 2),
+        pageCount: 20,
+        lastPage: 5,
+      ),
+      LibraryDocument(
+        id: 'a',
+        title: 'Algebra',
+        fileName: 'a.pdf',
+        byteLength: 20,
+        importedAt: DateTime(2026, 1, 2),
+        lastOpenedAt: DateTime(2026, 1, 1),
+      ),
+    ];
+    await store.writeMapList('library.documents', [
+      for (final document in documents) document.toJson(),
+    ]);
+    final library = _WidgetLibrary(store);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          documentLibraryProvider.overrideWithValue(library),
+        ],
+        child: const StudyPdfApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('25%'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Biology')).dy,
+      lessThan(tester.getTopLeft(find.text('Algebra')).dy),
+    );
+    await tester.tap(find.byTooltip('Sort library'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Name'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('Algebra')).dy,
+      lessThan(tester.getTopLeft(find.text('Biology')).dy),
+    );
+    expect(prefs.getString('app.settings'), contains('"librarySort":"name"'));
+    await tester.enterText(find.byType(TextField), 'bio');
+    await tester.pumpAndSettle();
+    expect(find.text('Algebra'), findsNothing);
+    expect(find.text('Biology'), findsOneWidget);
+    await tester.tap(find.byTooltip('PDF options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '  New Biology  ');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('New Biology'), findsOneWidget);
+    expect(library.byId('b')?.originalTitle, 'Biology');
+    await tester.enterText(find.byType(TextField).first, 'not found');
+    await tester.pumpAndSettle();
+    expect(find.text('No PDFs match your search.'), findsOneWidget);
+  });
+
+  testWidgets('sharing supplies a named copy and cleans it up', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final store = JsonStore(prefs);
+    final document = LibraryDocument(
+      id: 'a',
+      title: 'Biology',
+      fileName: 'a.pdf',
+      byteLength: 10,
+      importedAt: DateTime(2026),
+      lastOpenedAt: DateTime(2026),
+    );
+    await store.writeMapList('library.documents', [document.toJson()]);
+    const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+    const shareChannel = MethodChannel('dev.fluttercommunity.plus/share');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      pathChannel,
+      (call) async => Directory.systemTemp.path,
+    );
+    String? sharedPath;
+    var fileExistedWhenShared = false;
+    messenger.setMockMethodCallHandler(shareChannel, (call) async {
+      final arguments = Map<String, dynamic>.from(call.arguments as Map);
+      final path = (arguments['paths'] as List).single as String;
+      fileExistedWhenShared = File(path).existsSync();
+      sharedPath = path;
+      return '';
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(pathChannel, null);
+      messenger.setMockMethodCallHandler(shareChannel, null);
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          documentLibraryProvider.overrideWithValue(_WidgetLibrary(store)),
+        ],
+        child: const StudyPdfApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('PDF options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share'));
+    String? shareError;
+    for (var i = 0; i < 100 && sharedPath == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      final errors = find.textContaining('Could not share');
+      if (errors.evaluate().isNotEmpty) {
+        shareError = tester.widget<Text>(errors.first).data;
+        break;
+      }
+    }
+    expect(
+      sharedPath,
+      isNotNull,
+      reason:
+          shareError ??
+          tester
+              .widgetList<Text>(find.byType(Text))
+              .map((text) => text.data)
+              .join(' | '),
+    );
+    expect(sharedPath, endsWith('${Platform.pathSeparator}Biology.pdf'));
+    expect(fileExistedWhenShared, isTrue);
+    for (var i = 0; i < 100 && File(sharedPath!).existsSync(); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(File(sharedPath!).existsSync(), isFalse);
   });
 
   testWidgets('preferences expose reading and appearance controls', (
@@ -56,6 +229,30 @@ void main() {
     expect(find.text('Text selection'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Home layout'), 200);
     expect(find.text('Home layout'), findsOneWidget);
+  });
+
+  testWidgets('custom theme colors have accessible names', (tester) async {
+    final semantics = tester.ensureSemantics();
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: const StudyPdfApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Custom'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.bySemanticsLabel('Accent: Forest green'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Canvas'), 150);
+    expect(find.bySemanticsLabel('Canvas: Forest green'), findsOneWidget);
+    semantics.dispose();
   });
 
   testWidgets('reader view options persist the chosen defaults', (
@@ -232,6 +429,30 @@ void main() {
     await tester.tap(find.text('Go'));
     await tester.pumpAndSettle();
     expect(selectedPage, 40);
+  });
+
+  testWidgets('incorrect PDF password is explained and can be cancelled', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  showPdfPasswordDialog(context, incorrectPassword: true),
+              child: const Text('Open password prompt'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open password prompt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Incorrect password. Try again.'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets('page input remains full height when the keyboard appears', (

@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme/app_metrics.dart';
@@ -22,6 +25,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _restoredLastDocument = false;
+  String _query = '';
 
   @override
   void initState() {
@@ -46,8 +50,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final documents = ref.watch(libraryProvider);
+    final allDocuments = ref.watch(libraryProvider);
     final settings = ref.watch(settingsProvider);
+    final documents = allDocuments
+        .where(
+          (document) => document.title.toLowerCase().contains(
+            _query.toLowerCase().trim(),
+          ),
+        )
+        .toList();
+    switch (settings.librarySort) {
+      case LibrarySort.recent:
+        documents.sort((a, b) => b.lastOpenedAt.compareTo(a.lastOpenedAt));
+      case LibrarySort.name:
+        documents.sort(
+          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+        );
+      case LibrarySort.imported:
+        documents.sort((a, b) => b.importedAt.compareTo(a.importedAt));
+    }
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -75,9 +96,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              documents.isEmpty
+                              allDocuments.isEmpty
                                   ? 'A quiet reader for study files'
-                                  : '${documents.length} in your library',
+                                  : '${allDocuments.length} in your library',
                               style: theme.textTheme.bodySmall,
                             ),
                           ],
@@ -113,10 +134,65 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
               ),
-              if (documents.isEmpty)
+              if (allDocuments.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppMetrics.pageInset,
+                      0,
+                      AppMetrics.pageInset,
+                      AppMetrics.itemGap,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            onChanged: (value) =>
+                                setState(() => _query = value),
+                            decoration: const InputDecoration(
+                              labelText: 'Search library',
+                              prefixIcon: Icon(Icons.search_rounded),
+                            ),
+                          ),
+                        ),
+                        PopupMenuButton<LibrarySort>(
+                          tooltip: 'Sort library',
+                          initialValue: settings.librarySort,
+                          icon: const Icon(Icons.sort_rounded),
+                          onSelected: (value) => ref
+                              .read(settingsProvider.notifier)
+                              .patch(
+                                (current) =>
+                                    current.copyWith(librarySort: value),
+                              ),
+                          itemBuilder: (context) => const [
+                            PopupMenuItem(
+                              value: LibrarySort.recent,
+                              child: Text('Recently opened'),
+                            ),
+                            PopupMenuItem(
+                              value: LibrarySort.name,
+                              child: Text('Name'),
+                            ),
+                            PopupMenuItem(
+                              value: LibrarySort.imported,
+                              child: Text('Date added'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (allDocuments.isEmpty)
                 const SliverFillRemaining(
                   hasScrollBody: false,
                   child: _EmptyLibrary(),
+                )
+              else if (documents.isEmpty)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: Text('No PDFs match your search.')),
                 )
               else if (settings.homeLayout == HomeLayout.grid)
                 SliverPadding(
@@ -139,6 +215,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         document: documents[index],
                         onOpen: () => _openDocument(context, documents[index]),
                         onRemove: () => _remove(context, ref, documents[index]),
+                        onRename: () => _rename(context, ref, documents[index]),
+                        onShare: () => _share(context, ref, documents[index]),
                       ),
                       childCount: documents.length,
                     ),
@@ -160,6 +238,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       document: documents[index],
                       onOpen: () => _openDocument(context, documents[index]),
                       onRemove: () => _remove(context, ref, documents[index]),
+                      onRename: () => _rename(context, ref, documents[index]),
+                      onShare: () => _share(context, ref, documents[index]),
                     ),
                   ),
                 ),
@@ -222,9 +302,140 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
     );
     if (confirmed == true) {
-      await ref.read(libraryProvider.notifier).remove(document.id);
+      try {
+        await ref.read(libraryProvider.notifier).remove(document.id);
+      } catch (error) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not remove this PDF: $error')),
+          );
+        }
+      }
     }
   }
+
+  Future<void> _rename(
+    BuildContext context,
+    WidgetRef ref,
+    LibraryDocument document,
+  ) async {
+    final title = await showDialog<String>(
+      context: context,
+      builder: (context) => _RenameDialog(title: document.title),
+    );
+    if (title == null || !context.mounted) return;
+    try {
+      await ref.read(libraryProvider.notifier).rename(document.id, title);
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not rename this PDF: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _share(
+    BuildContext context,
+    WidgetRef ref,
+    LibraryDocument document,
+  ) async {
+    Directory? temporaryDirectory;
+    File? sharedFile;
+    final renderObject = Scaffold.of(context).context.findRenderObject();
+    final origin = renderObject is RenderBox
+        ? renderObject.localToGlobal(Offset.zero) & renderObject.size
+        : null;
+    try {
+      final path = await ref.read(documentLibraryProvider).pathFor(document);
+      if (!await File(path).exists()) {
+        throw const FileSystemException('The PDF file is missing.');
+      }
+      if (!context.mounted) return;
+      final safeTitle = document.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      temporaryDirectory = await (await getTemporaryDirectory()).createTemp(
+        'study_pdf_share_',
+      );
+      sharedFile = await File(path)
+          .copy(p.join(temporaryDirectory.path, '$safeTitle.pdf'));
+      if (!context.mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(sharedFile.path, mimeType: 'application/pdf')],
+          sharePositionOrigin: origin,
+        ),
+      );
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not share this PDF: $error')),
+        );
+      }
+    } finally {
+      if (temporaryDirectory != null) {
+        try {
+          if (sharedFile != null && await sharedFile.exists()) {
+            await sharedFile.delete();
+          }
+          await temporaryDirectory.delete();
+        } catch (error, stackTrace) {
+          FlutterError.reportError(
+            FlutterErrorDetails(exception: error, stack: stackTrace),
+          );
+        }
+      }
+    }
+  }
+}
+
+class _RenameDialog extends StatefulWidget {
+  const _RenameDialog({required this.title});
+
+  final String title;
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
+  late final _controller = TextEditingController(text: widget.title);
+  final _formKey = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (_formKey.currentState!.validate()) {
+      Navigator.pop(context, _controller.text.trim());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Rename PDF'),
+    content: Form(
+      key: _formKey,
+      child: TextFormField(
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(labelText: 'Title'),
+        validator: (value) =>
+            value == null || value.trim().isEmpty ? 'Enter a title' : null,
+        onFieldSubmitted: (_) => _save(),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      TextButton(onPressed: _save, child: const Text('Save')),
+    ],
+  );
 }
 
 class _EmptyLibrary extends StatelessWidget {
@@ -276,11 +487,15 @@ class _DocumentListTile extends StatelessWidget {
     required this.document,
     required this.onOpen,
     required this.onRemove,
+    required this.onRename,
+    required this.onShare,
   });
 
   final LibraryDocument document;
   final VoidCallback onOpen;
   final VoidCallback onRemove;
+  final VoidCallback onRename;
+  final VoidCallback onShare;
 
   @override
   Widget build(BuildContext context) {
@@ -329,10 +544,10 @@ class _DocumentListTile extends StatelessWidget {
                   ],
                 ),
               ),
-              QuietIconButton(
-                tooltip: 'Remove',
-                icon: Icons.close_rounded,
-                onPressed: onRemove,
+              _DocumentMenu(
+                onRename: onRename,
+                onShare: onShare,
+                onRemove: onRemove,
               ),
             ],
           ),
@@ -347,11 +562,15 @@ class _DocumentGridCard extends StatelessWidget {
     required this.document,
     required this.onOpen,
     required this.onRemove,
+    required this.onRename,
+    required this.onShare,
   });
 
   final LibraryDocument document;
   final VoidCallback onOpen;
   final VoidCallback onRemove;
+  final VoidCallback onRename;
+  final VoidCallback onShare;
 
   @override
   Widget build(BuildContext context) {
@@ -389,11 +608,10 @@ class _DocumentGridCard extends StatelessWidget {
                           alpha: 0.92,
                         ),
                         shape: const CircleBorder(),
-                        child: QuietIconButton(
-                          tooltip: 'Remove',
-                          icon: Icons.close_rounded,
-                          compact: true,
-                          onPressed: onRemove,
+                        child: _DocumentMenu(
+                          onRename: onRename,
+                          onShare: onShare,
+                          onRemove: onRemove,
                         ),
                       ),
                     ),
@@ -424,6 +642,38 @@ class _DocumentGridCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DocumentMenu extends StatelessWidget {
+  const _DocumentMenu({
+    required this.onRename,
+    required this.onShare,
+    required this.onRemove,
+  });
+
+  final VoidCallback onRename;
+  final VoidCallback onShare;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<String>(
+    tooltip: 'PDF options',
+    onSelected: (value) {
+      switch (value) {
+        case 'rename':
+          onRename();
+        case 'share':
+          onShare();
+        case 'remove':
+          onRemove();
+      }
+    },
+    itemBuilder: (context) => const [
+      PopupMenuItem(value: 'rename', child: Text('Rename')),
+      PopupMenuItem(value: 'share', child: Text('Share')),
+      PopupMenuItem(value: 'remove', child: Text('Remove')),
+    ],
+  );
 }
 
 class _DocumentThumb extends ConsumerStatefulWidget {
@@ -514,7 +764,7 @@ class _ProgressBar extends StatelessWidget {
 String _subtitle(LibraryDocument document) {
   final opened = _relativeTime(document.lastOpenedAt);
   if (document.pageCount <= 0) return opened;
-  return 'Page ${document.lastPage} of ${document.pageCount}  ·  $opened';
+  return 'Page ${document.lastPage} of ${document.pageCount} (${(document.progress * 100).round()}%)  ·  $opened';
 }
 
 String _relativeTime(DateTime time) {
