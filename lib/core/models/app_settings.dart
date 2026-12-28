@@ -22,6 +22,7 @@ class AppSettings {
     this.homeLayout = HomeLayout.list,
     this.librarySort = LibrarySort.recent,
     this.keepScreenOn = true,
+    this.avoidNotch = false,
     this.textSelectionEnabled = false,
     this.customAccent = 0xFF3D5A4C,
     this.customCanvas = 0xFFF4F0E6,
@@ -36,6 +37,7 @@ class AppSettings {
   final HomeLayout homeLayout;
   final LibrarySort librarySort;
   final bool keepScreenOn;
+  final bool avoidNotch;
   final bool textSelectionEnabled;
   final int customAccent;
   final int customCanvas;
@@ -50,6 +52,7 @@ class AppSettings {
     HomeLayout? homeLayout,
     LibrarySort? librarySort,
     bool? keepScreenOn,
+    bool? avoidNotch,
     bool? textSelectionEnabled,
     int? customAccent,
     int? customCanvas,
@@ -64,6 +67,7 @@ class AppSettings {
       homeLayout: homeLayout ?? this.homeLayout,
       librarySort: librarySort ?? this.librarySort,
       keepScreenOn: keepScreenOn ?? this.keepScreenOn,
+      avoidNotch: avoidNotch ?? this.avoidNotch,
       textSelectionEnabled: textSelectionEnabled ?? this.textSelectionEnabled,
       customAccent: customAccent ?? this.customAccent,
       customCanvas: customCanvas ?? this.customCanvas,
@@ -81,6 +85,7 @@ class AppSettings {
     'homeLayout': homeLayout.name,
     'librarySort': librarySort.name,
     'keepScreenOn': keepScreenOn,
+    'avoidNotch': avoidNotch,
     'textSelectionEnabled': textSelectionEnabled,
     'customAccent': customAccent,
     'customCanvas': customCanvas,
@@ -125,6 +130,7 @@ class AppSettings {
         LibrarySort.recent,
       ),
       keepScreenOn: json['keepScreenOn'] as bool? ?? true,
+      avoidNotch: json['avoidNotch'] as bool? ?? false,
       textSelectionEnabled: json['textSelectionEnabled'] as bool? ?? false,
       customAccent: json['customAccent'] as int? ?? 0xFF3D5A4C,
       customCanvas: json['customCanvas'] as int? ?? 0xFFF4F0E6,

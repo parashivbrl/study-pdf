@@ -72,6 +72,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
+      floatingActionButton: FloatingActionButton(
+        tooltip: 'Open PDF',
+        onPressed: () => _openPicker(context, ref),
+        child: const Icon(Icons.add_rounded),
+      ),
       body: SafeArea(
         child: AppPage(
           child: CustomScrollView(
@@ -116,21 +121,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         },
                       ),
                     ],
-                  ),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppMetrics.pageInset,
-                    AppMetrics.groupGap,
-                    AppMetrics.pageInset,
-                    AppMetrics.pageInset,
-                  ),
-                  child: FilledButton.icon(
-                    onPressed: () => _openPicker(context, ref),
-                    icon: const Icon(Icons.add_rounded, size: 20),
-                    label: const Text('Open PDF'),
                   ),
                 ),
               ),
@@ -200,7 +190,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     AppMetrics.pageInset,
                     0,
                     AppMetrics.pageInset,
-                    AppMetrics.pageBottom,
+                    AppMetrics.pageBottom + 72,
                   ),
                   sliver: SliverGrid(
                     gridDelegate:
@@ -228,7 +218,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     AppMetrics.pageInset,
                     0,
                     AppMetrics.pageInset,
-                    AppMetrics.pageBottom,
+                    AppMetrics.pageBottom + 72,
                   ),
                   sliver: SliverList.separated(
                     itemCount: documents.length,

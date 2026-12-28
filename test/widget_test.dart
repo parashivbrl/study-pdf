@@ -48,7 +48,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Study PDF'), findsOneWidget);
-    expect(find.text('Open PDF'), findsOneWidget);
+    expect(find.byTooltip('Open PDF'), findsOneWidget);
+    expect(find.byType(FloatingActionButton), findsOneWidget);
+    expect(find.byType(FilledButton), findsNothing);
   });
 
   testWidgets('library search, sort and rename work together', (tester) async {
@@ -229,6 +231,35 @@ void main() {
     expect(find.text('Text selection'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Home layout'), 200);
     expect(find.text('Home layout'), findsOneWidget);
+  });
+
+  testWidgets('reading Focus guide explains iOS setup without a fake toggle', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: const StudyPdfApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Set up reading Focus'), 200);
+    await tester.ensureVisible(find.text('Set up reading Focus'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set up reading Focus'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Add Schedule > App > Study PDF'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('cannot turn Focus on'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets('custom theme colors have accessible names', (tester) async {

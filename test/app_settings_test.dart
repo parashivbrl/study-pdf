@@ -14,6 +14,7 @@ void main() {
       homeLayout: HomeLayout.grid,
       librarySort: LibrarySort.name,
       keepScreenOn: false,
+      avoidNotch: true,
       textSelectionEnabled: true,
     );
 
@@ -26,6 +27,7 @@ void main() {
     expect(restored.homeLayout, HomeLayout.grid);
     expect(restored.librarySort, LibrarySort.name);
     expect(restored.keepScreenOn, isFalse);
+    expect(restored.avoidNotch, isTrue);
     expect(restored.textSelectionEnabled, isTrue);
   });
 
@@ -35,6 +37,7 @@ void main() {
     expect(restored.pageLayoutMode, PageLayoutMode.single);
     expect(restored.pageFitMode, PageFitMode.width);
     expect(restored.readerPanMode, ReaderPanMode.free);
+    expect(restored.avoidNotch, isFalse);
   });
 
   test('reading progress round-trip through json', () {

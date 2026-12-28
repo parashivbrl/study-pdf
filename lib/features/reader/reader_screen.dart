@@ -14,6 +14,7 @@ import '../../core/library/document_library.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/models/library_document.dart';
 import '../../core/models/reading_progress.dart';
+import '../../core/pdf/selection_highlight.dart';
 import '../../shared/widgets/quiet_icon_button.dart';
 import 'reader_sheets.dart';
 
@@ -46,6 +47,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   List<int> _bookmarks = const [];
   String _searchQuery = '';
   int _passwordPrompts = 0;
+  int _selectionGeneration = 0;
+  List<PdfPageTextRange> _selectionRanges = const [];
   Timer? _saveDebounce;
   Timer? _unlockButtonTimer;
   Future<void> _pendingSave = Future.value();
@@ -151,6 +154,53 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void _reportBackgroundError(Object error, StackTrace stackTrace) {
     FlutterError.reportError(
       FlutterErrorDetails(exception: error, stack: stackTrace),
+    );
+  }
+
+  Future<void> _updateSelection(PdfTextSelection selection) async {
+    final generation = ++_selectionGeneration;
+    _selectionRanges = const [];
+    try {
+      final ranges = await selection.getSelectedTextRanges();
+      if (!mounted ||
+          generation != _selectionGeneration ||
+          !_selectionEnabled) {
+        return;
+      }
+      _selectionRanges = ranges;
+      _controller.invalidate();
+    } catch (error, stackTrace) {
+      _reportBackgroundError(error, stackTrace);
+    }
+  }
+
+  void _paintSelectionGaps(Canvas canvas, Rect pageRect, PdfPage page) {
+    if (!_selectionEnabled) return;
+    final rects = [
+      for (final range in _selectionRanges)
+        if (range.pageNumber == page.pageNumber)
+          for (final fragment in range.enumerateFragmentBoundingRects())
+            fragment.bounds.toRectInDocument(page: page, pageRect: pageRect),
+    ];
+    if (rects.isEmpty) return;
+    final original = Path();
+    for (final rect in rects) {
+      original.addRect(rect);
+    }
+    final continuous = Path();
+    for (final rect in mergeSelectionRects(
+      rects,
+      vertical: page.rotation.index.isOdd,
+    )) {
+      continuous.addRect(rect);
+    }
+    final color =
+        Theme.of(context).textSelectionTheme.selectionColor ??
+        DefaultSelectionStyle.of(context).selectionColor ??
+        DefaultSelectionStyle.defaultColor;
+    canvas.drawPath(
+      Path.combine(PathOperation.difference, continuous, original),
+      Paint()..color = color,
     );
   }
 
@@ -409,112 +459,122 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         backgroundColor: tokens.canvas,
         body: Stack(
           children: [
-            PdfViewer.file(
-              _filePath!,
-              controller: _controller,
-              initialPageNumber: _savedProgress?.page ?? 1,
-              passwordProvider: () => showPdfPasswordDialog(
-                context,
-                incorrectPassword: _passwordPrompts++ > 0,
-              ),
-              params: PdfViewerParams(
-                backgroundColor: tokens.canvas,
-                pageDropShadow: BoxShadow(
-                  color: tokens.pageShadow,
-                  blurRadius: 12,
-                  spreadRadius: 0,
-                  offset: const Offset(0, 2),
+            Padding(
+              padding: settings.avoidNotch
+                  ? MediaQuery.viewPaddingOf(context).copyWith(bottom: 0)
+                  : EdgeInsets.zero,
+              child: PdfViewer.file(
+                _filePath!,
+                controller: _controller,
+                initialPageNumber: _savedProgress?.page ?? 1,
+                passwordProvider: () => showPdfPasswordDialog(
+                  context,
+                  incorrectPassword: _passwordPrompts++ > 0,
                 ),
-                layoutStrategy: layoutStrategy,
-                panAxis: switch (settings.readerPanMode) {
-                  ReaderPanMode.free => PanAxis.free,
-                  ReaderPanMode.aligned => PanAxis.aligned,
-                  ReaderPanMode.vertical => PanAxis.vertical,
-                  ReaderPanMode.horizontal => PanAxis.horizontal,
-                },
-                darkMode:
-                    tokens.brightness == Brightness.dark &&
-                        settings.invertPagesInDarkMode
-                    ? const PdfDarkModeSettings()
-                    : null,
-                textSelectionParams: PdfTextSelectionParams(
-                  enabled: _selectionEnabled,
+                params: PdfViewerParams(
+                  backgroundColor: tokens.canvas,
+                  pageDropShadow: BoxShadow(
+                    color: tokens.pageShadow,
+                    blurRadius: 12,
+                    spreadRadius: 0,
+                    offset: const Offset(0, 2),
+                  ),
+                  layoutStrategy: layoutStrategy,
+                  panAxis: switch (settings.readerPanMode) {
+                    ReaderPanMode.free => PanAxis.free,
+                    ReaderPanMode.aligned => PanAxis.aligned,
+                    ReaderPanMode.vertical => PanAxis.vertical,
+                    ReaderPanMode.horizontal => PanAxis.horizontal,
+                  },
+                  darkMode:
+                      tokens.brightness == Brightness.dark &&
+                          settings.invertPagesInDarkMode
+                      ? const PdfDarkModeSettings()
+                      : null,
+                  textSelectionParams: PdfTextSelectionParams(
+                    enabled: _selectionEnabled,
+                    onTextSelectionChange: (selection) =>
+                        unawaited(_updateSelection(selection)),
+                  ),
+                  pagePaintCallbacks: [
+                    _searcher.pageTextMatchPaintCallback,
+                    _paintSelectionGaps,
+                  ],
+                  onViewerReady: (document, controller) async {
+                    _pageCount = document.pages.length;
+                    unawaited(
+                      document
+                          .loadOutline()
+                          .then((outline) {
+                            if (mounted) setState(() => _outline = outline);
+                          })
+                          .catchError((Object error, StackTrace stackTrace) {
+                            _reportBackgroundError(error, stackTrace);
+                          }),
+                    );
+                    var rotationApplied = _rotation == 0;
+                    try {
+                      if (_rotation != 0) {
+                        await _preparePageRotation(document);
+                        if (!mounted) return;
+                        document.pages = [
+                          for (final page in document.pages)
+                            page.rotatedBy(PdfPageRotation.values[_rotation]),
+                        ];
+                        rotationApplied = true;
+                      }
+                      await WidgetsBinding.instance.endOfFrame;
+                      final saved = _savedProgress;
+                      if (saved != null) {
+                        await _restoreProgress(controller, saved);
+                      }
+                    } catch (error, stackTrace) {
+                      _reportBackgroundError(error, stackTrace);
+                      if (mounted && context.mounted) {
+                        if (!rotationApplied) setState(() => _rotation = 0);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Could not restore this PDF view.'),
+                          ),
+                        );
+                      }
+                    } finally {
+                      _restoring = false;
+                      if (mounted) setState(() => _ready = true);
+                    }
+                  },
+                  onPageChanged: (_) {
+                    if (mounted) setState(() {});
+                    _scheduleSave();
+                  },
+                  onInteractionEnd: (_) => _scheduleSave(),
+                  onGeneralTap: (context, controller, details) {
+                    if (details.type == PdfViewerGeneralTapType.tap) {
+                      if (_controlsLocked) {
+                        _showUnlockButton();
+                      } else {
+                        setState(() => _chromeVisible = !_chromeVisible);
+                      }
+                      return true;
+                    }
+                    if (details.type == PdfViewerGeneralTapType.doubleTap) {
+                      unawaited(_toggleDoubleTapZoom(controller, details));
+                      return true;
+                    }
+                    return false;
+                  },
+                  errorBannerBuilder: (context, error, stackTrace, documentRef) {
+                    final message = error is PdfPasswordException
+                        ? 'This PDF needs its password to open. Go back and try again.'
+                        : 'This PDF could not be opened. It may be damaged or in an unsupported format. Try importing it again.';
+                    return _ReaderMessage(
+                      title: _document?.title ?? 'PDF',
+                      message: message,
+                      actionLabel: 'Back',
+                      onAction: () => Navigator.pop(context),
+                    );
+                  },
                 ),
-                pagePaintCallbacks: [_searcher.pageTextMatchPaintCallback],
-                onViewerReady: (document, controller) async {
-                  _pageCount = document.pages.length;
-                  unawaited(
-                    document
-                        .loadOutline()
-                        .then((outline) {
-                          if (mounted) setState(() => _outline = outline);
-                        })
-                        .catchError((Object error, StackTrace stackTrace) {
-                          _reportBackgroundError(error, stackTrace);
-                        }),
-                  );
-                  var rotationApplied = _rotation == 0;
-                  try {
-                    if (_rotation != 0) {
-                      await _preparePageRotation(document);
-                      if (!mounted) return;
-                      document.pages = [
-                        for (final page in document.pages)
-                          page.rotatedBy(PdfPageRotation.values[_rotation]),
-                      ];
-                      rotationApplied = true;
-                    }
-                    await WidgetsBinding.instance.endOfFrame;
-                    final saved = _savedProgress;
-                    if (saved != null) {
-                      await _restoreProgress(controller, saved);
-                    }
-                  } catch (error, stackTrace) {
-                    _reportBackgroundError(error, stackTrace);
-                    if (mounted && context.mounted) {
-                      if (!rotationApplied) setState(() => _rotation = 0);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Could not restore this PDF view.'),
-                        ),
-                      );
-                    }
-                  } finally {
-                    _restoring = false;
-                    if (mounted) setState(() => _ready = true);
-                  }
-                },
-                onPageChanged: (_) {
-                  if (mounted) setState(() {});
-                  _scheduleSave();
-                },
-                onInteractionEnd: (_) => _scheduleSave(),
-                onGeneralTap: (context, controller, details) {
-                  if (details.type == PdfViewerGeneralTapType.tap) {
-                    if (_controlsLocked) {
-                      _showUnlockButton();
-                    } else {
-                      setState(() => _chromeVisible = !_chromeVisible);
-                    }
-                    return true;
-                  }
-                  if (details.type == PdfViewerGeneralTapType.doubleTap) {
-                    unawaited(_toggleDoubleTapZoom(controller, details));
-                    return true;
-                  }
-                  return false;
-                },
-                errorBannerBuilder: (context, error, stackTrace, documentRef) {
-                  final message = error is PdfPasswordException
-                      ? 'This PDF needs its password to open. Go back and try again.'
-                      : 'This PDF could not be opened. It may be damaged or in an unsupported format. Try importing it again.';
-                  return _ReaderMessage(
-                    title: _document?.title ?? 'PDF',
-                    message: message,
-                    actionLabel: 'Back',
-                    onAction: () => Navigator.pop(context),
-                  );
-                },
               ),
             ),
             _ReaderChrome(
@@ -815,8 +875,11 @@ class _ReaderChrome extends StatelessWidget {
                       ),
                       child: Row(
                         children: [
-                          Flexible(
+                          Expanded(
                             child: TextButton(
+                              style: TextButton.styleFrom(
+                                alignment: Alignment.centerLeft,
+                              ),
                               onPressed: onJump,
                               child: Text(
                                 pageLabel.isEmpty ? 'Page' : pageLabel,
@@ -825,7 +888,6 @@ class _ReaderChrome extends StatelessWidget {
                               ),
                             ),
                           ),
-                          const Spacer(),
                           Semantics(
                             selected: hasBookmark,
                             child: QuietIconButton(

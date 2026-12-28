@@ -154,6 +154,16 @@ class SettingsScreen extends ConsumerWidget {
                           ),
                         ),
                         SettingsRow(
+                          label: 'Avoid notch',
+                          subtitle: 'Keep pages clear of the notch. Status bar stays hidden.',
+                          trailing: Switch(
+                            value: settings.avoidNotch,
+                            onChanged: (value) => notifier.patch(
+                              (current) => current.copyWith(avoidNotch: value),
+                            ),
+                          ),
+                        ),
+                        SettingsRow(
                           label: 'Keep screen on',
                           subtitle: 'While a PDF is open',
                           trailing: Switch(
@@ -172,6 +182,25 @@ class SettingsScreen extends ConsumerWidget {
                             onChanged: (value) => notifier.patch(
                               (current) =>
                                   current.copyWith(textSelectionEnabled: value),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SettingsGroup(
+                      title: 'Distraction-free reading',
+                      children: [
+                        SettingsRow(
+                          label: 'Silence notifications with Focus',
+                          subtitle: 'Set up iPhone Focus to activate when Study PDF opens. iOS controls notification silencing.',
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed: () => _showFocusGuide(context),
+                              icon: const Icon(
+                                Icons.do_not_disturb_on_outlined,
+                              ),
+                              label: const Text('Set up reading Focus'),
                             ),
                           ),
                         ),
@@ -205,6 +234,41 @@ class SettingsScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+Future<void> _showFocusGuide(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: const Text('Set up reading Focus'),
+      content: const Text(
+        'Study PDF cannot turn Focus on or block notifications itself. '
+        'Set this up once in your iPhone Settings.\n\n'
+        '1. Open Settings > Focus. Tap + > Custom and name it Reading.\n\n'
+        '2. Under People and Apps, choose Allow Notifications From. '
+        'Leave the lists empty, or add only the people and apps you want to allow.\n\n'
+        '3. Turn off Time Sensitive Notifications and repeated calls if you '
+        'do not want those interruptions. Check the call settings and, where '
+        'available, choose to silence notifications Always rather than only '
+        'while locked.\n\n'
+        '4. Under Set a Schedule, tap Add Schedule > App > Study PDF. '
+        'Focus will activate when you open Study PDF.\n\n'
+        '5. Open Study PDF and check that Reading Focus is active in Control '
+        'Center. You can turn it off there at any time.\n\n'
+        'For manual use, open Control Center > Focus > Reading. '
+        'Settings labels can vary by iOS version.\n\n'
+        'Focus is not a guarantee of no interruptions: alarms, emergency '
+        'alerts, and permitted critical notifications may still appear.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Done'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _ThemePicker extends StatelessWidget {

@@ -271,6 +271,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump(const Duration(milliseconds: 500));
     expect(controller.pageNumber, 2);
+    expect(
+      (tester.getCenter(find.byTooltip('Lock controls')).dx -
+              tester.getCenter(find.byTooltip('Turn text selection on')).dx)
+          .abs(),
+      lessThan(12),
+    );
 
     await tester.tap(find.byTooltip('Rotate PDF (0 degrees)'));
     for (var i = 0; i < 100 && library.byId('test')?.rotation != 1; i++) {
@@ -439,6 +445,46 @@ void main() {
       findsOneWidget,
     );
     tester.platformDispatcher.clearTextScaleFactorTestValue();
+    addTearDown(tester.view.resetViewPadding);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ReaderScreen)),
+    );
+    tester.view.viewPadding = const FakeViewPadding(
+      left: 59,
+      right: 59,
+      bottom: 21,
+    );
+    await container
+        .read(settingsProvider.notifier)
+        .patch((settings) => settings.copyWith(avoidNotch: true));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byType(PdfViewer)),
+      const Rect.fromLTWH(59, 0, 726, 390),
+    );
+    expect(
+      tester.widget<PdfViewer>(find.byType(PdfViewer)).controller,
+      same(controller),
+    );
+    expect(prefs.getString('app.settings'), contains('"avoidNotch":true'));
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byType(PdfViewer)),
+      const Rect.fromLTWH(0, 47, 390, 797),
+    );
+    await container
+        .read(settingsProvider.notifier)
+        .patch((settings) => settings.copyWith(avoidNotch: false));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byType(PdfViewer)),
+      const Rect.fromLTWH(0, 0, 390, 844),
+    );
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.resetViewPadding();
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Rotate PDF (0 degrees)'));
     for (var i = 0; i < 100 && library.byId('search')?.rotation != 1; i++) {
       await tester.runAsync(
