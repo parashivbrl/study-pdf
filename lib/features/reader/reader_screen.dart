@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../app/providers.dart';
@@ -60,7 +61,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _searcher = PdfTextSearcher(_controller);
+    _searcher = PdfTextSearcher(
+      _controller,
+      onNavigateToMatch: _centerSearchMatch,
+    );
     _selectionEnabled = ref.read(settingsProvider).textSelectionEnabled;
     unawaited(
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
@@ -155,6 +159,92 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     FlutterError.reportError(
       FlutterErrorDetails(exception: error, stack: stackTrace),
     );
+  }
+
+  Future<void> _openLink(PdfLink link) async {
+    final destination = link.dest;
+    if (destination != null) {
+      await _controller.goToDest(destination);
+      _scheduleSave();
+      return;
+    }
+    final url = link.url;
+    if (url == null ||
+        !const {'http', 'https', 'mailto'}.contains(url.scheme)) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Open link?'),
+        content: Text('$url'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Open'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    var opened = false;
+    try {
+      opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+    } catch (error, stackTrace) {
+      _reportBackgroundError(error, stackTrace);
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open this link.')),
+      );
+    }
+  }
+
+  Future<void> _centerSearchMatch(
+    PdfViewerController controller,
+    PdfPageTextRange match,
+  ) async {
+    final rect = controller.calcRectForRectInsidePage(
+      pageNumber: match.pageNumber,
+      rect: match.bounds,
+    );
+    await controller.goTo(controller.calcMatrixFor(rect.center));
+    _scheduleSave();
+  }
+
+  // While search results are showing, any line of the document may be scrolled
+  // to mid-screen, so first and last lines are not stuck under the toolbars.
+  Matrix4 _normalizeView(
+    Matrix4 matrix,
+    Size viewSize,
+    PdfPageLayout layout,
+    PdfViewerController? controller,
+  ) {
+    final clamped = _controller.calcMatrixForClampedToNearestBoundary(
+      matrix,
+      viewSize: viewSize,
+    );
+    if (_searcher.matches.isEmpty) return clamped;
+    final centerY = matrix
+        .calcVisibleRect(viewSize)
+        .center
+        .dy
+        .clamp(0.0, layout.documentSize.height);
+    return clamped.clone()
+      ..storage[13] = viewSize.height / 2 - centerY * matrix.zoom;
+  }
+
+  void _clearSearch() {
+    _searchQuery = '';
+    _searcher.resetTextSearch();
+    if (_controller.isReady) {
+      unawaited(_controller.goTo(_controller.value));
+    }
   }
 
   Future<void> _updateSelection(PdfTextSelection selection) async {
@@ -457,6 +547,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           : SystemUiOverlayStyle.dark,
       child: Scaffold(
         backgroundColor: tokens.canvas,
+        // Text input happens in sheets; the page must not resize under them.
+        resizeToAvoidBottomInset: false,
         body: Stack(
           children: [
             Padding(
@@ -480,6 +572,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     offset: const Offset(0, 2),
                   ),
                   layoutStrategy: layoutStrategy,
+                  normalizeMatrix: _normalizeView,
+                  linkHandlerParams: PdfLinkHandlerParams(
+                    onLinkTap: _openLink,
+                    linkColor: Theme.of(context).colorScheme.primary
+                        .withValues(alpha: 0.1),
+                  ),
                   panAxis: switch (settings.readerPanMode) {
                     ReaderPanMode.free => PanAxis.free,
                     ReaderPanMode.aligned => PanAxis.aligned,
@@ -608,10 +706,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 query: _searchQuery,
                 onSearch: (query) => _searchQuery = query,
               ),
-              onClearSearch: () {
-                _searchQuery = '';
-                _searcher.resetTextSearch();
-              },
+              onClearSearch: _clearSearch,
               onBookmarks: () {
                 if (!_ready || !_controller.isReady) return;
                 showBookmarksSheet(

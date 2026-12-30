@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,7 +14,9 @@ import 'package:study_pdf/app/theme/theme_tokens.dart';
 import 'package:study_pdf/core/models/app_settings.dart';
 import 'package:study_pdf/core/library/document_library.dart';
 import 'package:study_pdf/core/models/library_document.dart';
+import 'package:study_pdf/core/pdf/incoming_pdfs.dart';
 import 'package:study_pdf/core/storage/json_store.dart';
+import 'package:study_pdf/features/reader/reader_screen.dart';
 import 'package:study_pdf/features/reader/reader_sheets.dart';
 
 class _WidgetLibrary extends DocumentLibrary {
@@ -32,8 +36,113 @@ class _WidgetLibrary extends DocumentLibrary {
   ).absolute.path;
 }
 
+class _IncomingLibrary extends _WidgetLibrary {
+  _IncomingLibrary(super.store);
+
+  final _imported = <String, LibraryDocument>{};
+
+  @override
+  Future<LibraryDocument> importPdf({
+    required String sourcePath,
+    required String originalName,
+    List<int>? bytes,
+  }) async => _imported[originalName] = LibraryDocument(
+    id: originalName,
+    title: originalName,
+    fileName: originalName,
+    byteLength: 0,
+    importedAt: DateTime(2026),
+    lastOpenedAt: DateTime(2026),
+  );
+
+  @override
+  LibraryDocument? byId(String id) => _imported[id];
+
+  // The reader stays on its loading screen; only navigation is under test.
+  @override
+  Future<String> pathFor(LibraryDocument document) =>
+      Completer<String>().future;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('a PDF from another app opens and replaces the open reader', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final temporary = Directory.systemTemp.createTempSync('incoming');
+    final pending = <Map<String, String>>[];
+    void queue(String name) {
+      final file = File(
+        '${temporary.path}${Platform.pathSeparator}$name'
+        '${Platform.pathSeparator}$name.pdf',
+      )..createSync(recursive: true);
+      pending.add({'path': file.path, 'name': '$name.pdf'});
+    }
+
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const wakelock =
+        'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle';
+    messenger.setMockMessageHandler(
+      wakelock,
+      (_) async => const StandardMessageCodec().encodeMessage([null]),
+    );
+    addTearDown(() => messenger.setMockMessageHandler(wakelock, null));
+    messenger.setMockMethodCallHandler(IncomingPdfs.channel, (call) async {
+      final items = List.of(pending);
+      pending.clear();
+      return items;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(IncomingPdfs.channel, null);
+      temporary.deleteSync(recursive: true);
+    });
+    queue('first');
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          documentLibraryProvider.overrideWithValue(
+            _IncomingLibrary(JsonStore(prefs)),
+          ),
+        ],
+        child: const StudyPdfApp(),
+      ),
+    );
+
+    Future<void> waitForReader(String id) async {
+      for (var i = 0; i < 100; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        final readers = tester
+            .widgetList<ReaderScreen>(find.byType(ReaderScreen))
+            .toList();
+        if (readers.length == 1 && readers.single.documentId == id) return;
+      }
+      fail('Reader for $id did not open');
+    }
+
+    await waitForReader('first.pdf');
+    queue('second');
+    await messenger.handlePlatformMessage(
+      IncomingPdfs.channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('available'),
+      ),
+      (_) {},
+    );
+    await waitForReader('second.pdf');
+    expect(temporary.listSync(), isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+    debugDefaultTargetPlatformOverride = null;
+  });
 
   testWidgets('home screen shows the open action', (tester) async {
     SharedPreferences.setMockInitialValues({});

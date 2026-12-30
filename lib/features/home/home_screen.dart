@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import '../../app/providers.dart';
 import '../../app/theme/app_metrics.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/models/library_document.dart';
+import '../../core/pdf/incoming_pdfs.dart';
 import '../../core/pdf/pdf_import.dart';
 import '../../shared/widgets/app_page.dart';
 import '../../shared/widgets/quiet_icon_button.dart';
@@ -24,18 +26,88 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  bool _restoredLastDocument = false;
   String _query = '';
+  Route<void>? _readerRoute;
+  String? _readerDocumentId;
+  Future<void> _incomingWork = Future.value();
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreLastDocument());
+    IncomingPdfs.listen(() => unawaited(_openIncoming()));
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // A file sent from another app wins over reopening the last document.
+      if (!await _openIncoming()) await _restoreLastDocument();
+    });
+  }
+
+  @override
+  void dispose() {
+    IncomingPdfs.listen(null);
+    super.dispose();
+  }
+
+  /// Imports any PDFs sent by other apps and opens the last one.
+  Future<bool> _openIncoming() {
+    final work = _incomingWork.then((_) async {
+      final items = await IncomingPdfs.takePending();
+      if (!mounted || items.isEmpty) return false;
+      LibraryDocument? document;
+      String? failure;
+      for (final item in items) {
+        try {
+          final path = item.path;
+          if (path == null) throw FileSystemException(item.error ?? '');
+          document = await ref
+              .read(libraryProvider.notifier)
+              .importPdf(sourcePath: path, originalName: item.name ?? path);
+          await File(path).parent.delete(recursive: true);
+        } catch (error) {
+          failure = 'Could not open that PDF. $error';
+        }
+        if (!mounted) return false;
+      }
+      if (failure != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(failure)));
+      }
+      if (document == null) return false;
+      await _showIncoming(document);
+      return true;
+    });
+    _incomingWork = work.then(
+      (_) {},
+      onError: (Object error, StackTrace stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack),
+        );
+      },
+    );
+    return work;
+  }
+
+  Future<void> _showIncoming(LibraryDocument document) async {
+    final navigator = Navigator.of(context);
+    final open = _readerRoute;
+    if (open != null && open.isActive) {
+      if (_readerDocumentId == document.id) {
+        navigator.popUntil((route) => route == open);
+        return;
+      }
+      navigator.popUntil((route) => route.isFirst);
+      // Let the old reader finish disposing so it cannot undo the new one's
+      // full-screen and wake-lock settings.
+      await (open as TransitionRoute<void>).completed;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    } else {
+      navigator.popUntil((route) => route.isFirst);
+    }
+    unawaited(_openDocument(context, document));
   }
 
   Future<void> _restoreLastDocument() async {
-    if (_restoredLastDocument || !mounted) return;
-    _restoredLastDocument = true;
+    if (!mounted || _readerRoute?.isActive == true) return;
     final library = ref.read(documentLibraryProvider);
     final id = library.lastDocumentId();
     if (id == null) return;
@@ -262,11 +334,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _openDocument(BuildContext context, LibraryDocument document) {
-    return Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ReaderScreen(documentId: document.id),
-      ),
+    final route = MaterialPageRoute<void>(
+      builder: (_) => ReaderScreen(documentId: document.id),
     );
+    _readerRoute = route;
+    _readerDocumentId = document.id;
+    return Navigator.of(context).push(route);
   }
 
   Future<void> _remove(

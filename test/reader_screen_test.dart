@@ -397,6 +397,24 @@ void main() {
     await tester.tap(find.text('Page 1'));
     await tester.pumpAndSettle();
     expect(find.text('Match 1 of 3'), findsOneWidget);
+    final searcher = tester
+        .widgetList<ListenableBuilder>(find.byType(ListenableBuilder))
+        .map((builder) => builder.listenable)
+        .whereType<PdfTextSearcher>()
+        .single;
+    void expectMatchCentered() {
+      final match = searcher.matches[searcher.currentIndex!];
+      final center = controller
+          .calcRectForRectInsidePage(
+            pageNumber: match.pageNumber,
+            rect: match.bounds,
+          )
+          .center;
+      expect(controller.visibleRect.center.dy, closeTo(center.dy, 1));
+    }
+
+    // The first match is near the top of the document.
+    expectMatchCentered();
     await tester.tap(find.byTooltip('Next search match'));
     for (
       var i = 0;
@@ -417,6 +435,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(find.text('Match 3 of 3'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expectMatchCentered();
     expect(
       controller.visibleRect.bottom,
       greaterThan(controller.layout.pageLayouts[2].top),
@@ -424,9 +444,12 @@ void main() {
     await tester.tap(find.byTooltip('Previous search match'));
     await tester.pumpAndSettle();
     expect(find.text('Match 2 of 3'), findsOneWidget);
+    expectMatchCentered();
     await tester.tap(find.byTooltip('Close search'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Next search match'), findsNothing);
+    // Closing search removes the extra scroll room again.
+    expect(controller.visibleRect.top, greaterThanOrEqualTo(-0.5));
     await tester.tap(find.byTooltip('Search'));
     await tester.pumpAndSettle();
     tester.view.physicalSize = const Size(844, 390);
@@ -508,6 +531,90 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(find.text('Match 1 of 3'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('page links jump and web links ask before opening', (
+    tester,
+  ) async {
+    pdfrxInitialize();
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const channel =
+        'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle';
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler(
+          channel,
+          (_) async => const StandardMessageCodec().encodeMessage([null]),
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMessageHandler(channel, null),
+    );
+    final file = File(
+      'test${Platform.pathSeparator}fixtures'
+      '${Platform.pathSeparator}reader_links_fixture.pdf',
+    );
+    final now = DateTime(2026);
+    final document = LibraryDocument(
+      id: 'links',
+      title: 'Links PDF',
+      fileName: 'links.pdf',
+      byteLength: file.lengthSync(),
+      importedAt: now,
+      lastOpenedAt: now,
+    );
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await JsonStore(prefs)
+        .writeMapList('library.documents', [document.toJson()]);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          documentLibraryProvider.overrideWithValue(
+            _TestLibrary(JsonStore(prefs), file, document),
+          ),
+        ],
+        child: const MaterialApp(home: ReaderScreen(documentId: 'links')),
+      ),
+    );
+    Future<void> settle() async {
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await settle();
+    final controller = tester
+        .widget<PdfViewer>(find.byType(PdfViewer))
+        .controller!;
+    expect(controller.isReady, isTrue);
+    Offset onFirstPage(double fraction) {
+      final page = controller.layout.pageLayouts.first;
+      return controller.documentToGlobal(
+        Offset(page.center.dx, page.top + page.height * fraction),
+      )!;
+    }
+
+    await tester.tapAt(onFirstPage(0.9));
+    await settle();
+    expect(find.text('Open link?'), findsOneWidget);
+    expect(find.text('https://example.com/notes'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(controller.pageNumber, 1);
+
+    await tester.tapAt(onFirstPage(0.15));
+    await settle();
+    expect(controller.pageNumber, 2);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
   });

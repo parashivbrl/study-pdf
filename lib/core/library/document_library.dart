@@ -206,7 +206,10 @@ class DocumentLibrary {
   LibraryDocument? _findDuplicate(String originalName, int byteLength) {
     final title = _titleFromName(originalName);
     for (final document in documents()) {
-      if ((document.originalTitle ?? document.title) == title &&
+      // The stored file name matches when this app's own copy is opened from
+      // the Files app.
+      if (((document.originalTitle ?? document.title) == title ||
+              document.fileName == originalName) &&
           document.byteLength == byteLength) {
         return document;
       }

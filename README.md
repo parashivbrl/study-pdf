@@ -28,6 +28,8 @@ Keep the bundle ID `com.parashivbrl.studypdf` unchanged so reading progress surv
 - Table of contents, thumbnails, search with previous/next matches, and jump to page
 - On-demand text selection with a visible on/off indicator
 - Continuous selection highlighting across words on the same line
+- Tappable page links, and web or email links that ask before opening
+- **Open in Study PDF** from Files, Mail, and other apps' share sheets
 - System, light, and dark appearance plus theme presets
 - **Distraction-free reading** setup guide for an iPhone Focus activated by
   opening Study PDF; notification silencing is controlled by iOS, not the app
