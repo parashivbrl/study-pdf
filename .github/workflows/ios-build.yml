@@ -2,11 +2,19 @@ name: Build iOS IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner image
+        type: choice
+        options:
+          - macos-latest
+          - macos-15
+        default: macos-latest
 
 jobs:
   build-ios:
     name: Build unsigned iOS IPA
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 60
 
     steps:
